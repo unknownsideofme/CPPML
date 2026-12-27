@@ -88,6 +88,16 @@ int main(int argc, char **argv) {
   double train_rmse = std::sqrt(2.0 * trained.cost(trained.predict(&tr), y_tr));
   double test_rmse = Stats<double>::rmse(trained.predict(&te), y_te);
 
+  // Time closed-form LAPACKE OLS solver (Linear::train).
+  Linear lapack_model(&tr, y_tr);
+  double lapack_ms = median_ms(
+      runs, [&] { lapack_model = Linear(&tr, y_tr); },
+      [&] { lapack_model.train(&tr, y_tr); });
+  double lapack_train_rmse =
+      std::sqrt(2.0 * lapack_model.cost(lapack_model.predict(&tr), y_tr));
+  double lapack_test_rmse =
+      Stats<double>::rmse(lapack_model.predict(&te), y_te);
+
   volatile double keep = 0.0;
   double pred_ms = median_ms(
       runs, [] {},
@@ -101,7 +111,10 @@ int main(int argc, char **argv) {
   std::cout << "read_ms=" << read_ms << "\n"
             << "split_scale_ms=" << scale_ms << "\n"
             << "train_ms=" << opt_ms << "\n"
+            << "lapack_train_ms=" << lapack_ms << "\n"
             << "predict_ms=" << pred_ms << "\n"
             << "train_rmse=" << train_rmse << "\n"
-            << "test_rmse=" << test_rmse << "\n";
+            << "test_rmse=" << test_rmse << "\n"
+            << "lapack_train_rmse=" << lapack_train_rmse << "\n"
+            << "lapack_test_rmse=" << lapack_test_rmse << "\n";
 }

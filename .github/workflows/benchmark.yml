@@ -25,6 +25,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
+      - name: Install LAPACKE
+        run: sudo apt-get update && sudo apt-get install -y liblapacke-dev
       - name: Install Python deps
         run: pip install numpy scikit-learn
       - name: Run benchmarks

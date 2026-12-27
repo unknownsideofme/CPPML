@@ -181,6 +181,18 @@ public:
     print_rows(n < table.size() ? table.size() - n : 0, table.size());
   }
 
+  std::vector<double> flatten(){
+    size_t n = this->size() ; 
+    std::vector<double> ans(n) ;
+    int k = 0;
+    for(size_t i = 0 ; i < this->rowsize() ; i++){
+      for(size_t j = 0 ; j < this->colsize() ; j++){
+        ans[k++] = this->num(i,j) ;
+      }
+    }
+    return ans ;
+  }
+
 private:
   void print_rows(size_t start, size_t end) const {
     for (size_t i = start; i < end; i++) {

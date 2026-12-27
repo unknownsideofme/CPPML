@@ -40,13 +40,15 @@ jobs:
           AUTH=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
           git -c http.extraheader="AUTHORIZATION: basic ${AUTH}" fetch --depth=1 origin "${GITHUB_REF}"
           git checkout --force FETCH_HEAD
+      - name: Install LAPACKE
+        run: sudo apt-get update && sudo apt-get install -y liblapacke-dev
       - name: Run unit tests (ASan + UBSan)
         run: |
-          g++ -std=c++17 -Wall -Wextra -g -fsanitize=address,undefined test/test_linear.cpp -o /tmp/test_linear
+          g++ -std=c++17 -Wall -Wextra -g -fsanitize=address,undefined test/test_linear.cpp -llapacke -llapack -lblas -o /tmp/test_linear
           /tmp/test_linear
       - name: Run unit tests (-O3 -DNDEBUG)
         run: |
-          g++ -std=c++17 -Wall -Wextra -O3 -DNDEBUG test/test_linear.cpp -o /tmp/test_linear_rel
+          g++ -std=c++17 -Wall -Wextra -O3 -DNDEBUG test/test_linear.cpp -llapacke -llapack -lblas -o /tmp/test_linear_rel
           /tmp/test_linear_rel
       - name: Run mutation tests
         run: python3 test/mutate_linear.py

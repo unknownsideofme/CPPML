@@ -34,11 +34,22 @@ def median_ms(fn, runs=RUNS):
 def rmse(pred, true):
     return float(np.sqrt(np.mean((pred - true) ** 2)))
 
+def lapack_flags():
+    import shutil
+    brew = shutil.which("brew")
+    if brew:
+        p = subprocess.run([brew, "--prefix", "lapack"], capture_output=True, text=True)
+        if p.returncode == 0 and p.stdout.strip():
+            d = p.stdout.strip()
+            return [f"-I{d}/include", f"-L{d}/lib", "-llapacke", "-llapack", "-lblas"]
+    return ["-llapacke", "-llapack", "-lblas"]
+
 def run_cpp(dump_dir):
     with tempfile.TemporaryDirectory(prefix="cppml_bench_") as td:
         bin_path = pathlib.Path(td) / "bench_cpp"
         subprocess.run(
-            ["g++", "-std=c++17", "-O3", str(ROOT / "benchmark" / "bench_cpp.cpp"), "-o", str(bin_path)],
+            ["g++", "-std=c++17", "-O3", str(ROOT / "benchmark" / "bench_cpp.cpp"),
+             *lapack_flags(), "-o", str(bin_path)],
             check=True,
         )
         out = subprocess.check_output(
@@ -192,11 +203,14 @@ def main():
     print()
     rmse_rows = [
         (f"C++ {gd_label}", cpp["train_rmse"], cpp["test_rmse"]),
+        ("C++ LAPACKE (OLS)", cpp["lapack_train_rmse"], cpp["lapack_test_rmse"]),
         (f"NumPy {gd_label}", gd_tr_rmse, gd_te_rmse),
         ("NumPy lstsq (OLS)", ols_tr_rmse, ols_te_rmse),
     ]
     print_row("train", f"C++ {gd_label}", cpp["train_ms"], cpp["train_ms"],
               f"epochs={EPOCHS}")
+    print_row("train", "C++ LAPACKE (OLS)", cpp["lapack_train_ms"], cpp["train_ms"],
+              "closed-form")
     print_row("train", f"NumPy {gd_label}", gd_ms, cpp["train_ms"],
               f"epochs={EPOCHS}")
     print_row("train", "NumPy lstsq (OLS)", ols_ms, cpp["train_ms"], "closed-form")

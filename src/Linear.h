@@ -6,6 +6,7 @@
 #include <string>
 #include <vector>
 #include "Table.h"
+#include <lapacke.h>
 class Linear {
 private:
   size_t n;
@@ -105,6 +106,30 @@ public:
     w = best_w;
   }
 
-  
+  void train(Table *x, const std::vector<double> &y) {
+    size_t rows = x->rowsize();
+    if (rows == 0 || rows != y.size() || x->colsize() != n)
+      throw std::invalid_argument("invalid dimensions");
+
+    int m = static_cast<int>(rows);
+    int cols = static_cast<int>(n) + 1; // +1 for bias column of 1.0s
+    std::vector<double> flat(rows * static_cast<size_t>(cols));
+    for (size_t i = 0; i < rows; i++) {
+      flat[i * cols] = 1.0;
+      for (size_t j = 0; j < n; j++)
+        flat[i * cols + j + 1] = x->num(i, j);
+    }
+
+    // Copy y because LAPACKE_dgels overwrites rhs in place.
+    std::vector<double> rhs = y;
+    if (static_cast<int>(rhs.size()) < cols) rhs.resize(cols, 0.0);
+
+    int err = LAPACKE_dgels(LAPACK_ROW_MAJOR, 'N', m, cols, 1,
+                            flat.data(), cols, rhs.data(), 1);
+    if (err != 0)
+      throw std::runtime_error("LAPACKE_dgels failed with info=" + std::to_string(err));
+
+    w.assign(rhs.begin(), rhs.begin() + cols);
+  }
   
 };

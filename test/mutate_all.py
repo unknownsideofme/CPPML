@@ -184,10 +184,19 @@ SUITES = {
     ),
 }
 
-def run_tests(test_cpp: pathlib.Path, bin_path: pathlib.Path) -> str:
+def lapack_flags() -> list[str]:
+    brew = shutil.which("brew")
+    if brew:
+        prefix = subprocess.run([brew, "--prefix", "lapack"], capture_output=True, text=True)
+        if prefix.returncode == 0 and prefix.stdout.strip():
+            p = prefix.stdout.strip()
+            return [f"-I{p}/include", f"-L{p}/lib", "-llapacke", "-llapack", "-lblas"]
+    return ["-llapacke", "-llapack", "-lblas"]
+
+def run_tests(test_cpp: pathlib.Path, bin_path: pathlib.Path, extra_flags: list[str] = ()) -> str:
     comp = subprocess.run(
         ["g++", "-std=c++17", "-Wall", "-Wextra", "-g",
-         "-fsanitize=address,undefined", str(test_cpp), "-o", str(bin_path)],
+         "-fsanitize=address,undefined", str(test_cpp), *extra_flags, "-o", str(bin_path)],
         capture_output=True, text=True,
     )
     if comp.returncode != 0:
@@ -212,7 +221,8 @@ def run_suite(name: str, header_rel: str, test_rel: str, mutants: list) -> tuple
         shutil.copy2(ROOT / test_rel, test_cpp)
         bin_path = tmp / "test_bin"
 
-        baseline = run_tests(test_cpp, bin_path)
+        extra = lapack_flags() if name == "linear" else []
+        baseline = run_tests(test_cpp, bin_path, extra)
         if baseline != "SURVIVED":
             print(f"ABORT: baseline {name} failed ({baseline})!")
             return 0, len(mutants)
@@ -225,7 +235,7 @@ def run_suite(name: str, header_rel: str, test_rel: str, mutants: list) -> tuple
                 continue
             tested += 1
             mut_header.write_text(original.replace(target, replacement, 1))
-            status = run_tests(test_cpp, bin_path)
+            status = run_tests(test_cpp, bin_path, extra)
             print(f"[{status:<12}] {mname}")
             if status == "KILLED":
                 killed += 1

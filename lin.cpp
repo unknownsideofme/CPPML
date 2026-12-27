@@ -23,11 +23,11 @@ int main() {
     vector<double> y_train = train.split(train.colsize()-1);
     vector<double> y_test = test.split(test.colsize()-1);
 
-    auto scaler = train.scale();
-    test.apply_scale(scaler);
+    //auto scaler = train.scale();
+    //test.apply_scale(scaler);
     Linear model(&train, y_train);
     double before = model.cost(model.predict(&train), y_train);
-    model.optimise(&train, y_train, 10000);
+    model.train(&train, y_train);
     double after = model.cost(model.predict(&train), y_train);
     assert(isfinite(after) && after < before);
     cout << fixed << setprecision(2) << "cost: " << before << " -> " << after << "\n";
