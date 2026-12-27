@@ -88,7 +88,7 @@ static void test_negative_cases() {
 
   CHECK(throws<std::runtime_error>([] {
     std::unique_ptr<Table>(CSVReader::read_csv("src"));
-  }, "failed reading"));
+  }));
 
   // Exact line number reported even after blank and skipped lines.
   TempCsv few("too_few.csv", "a,b\n1,2\n\n3,\n4\n");

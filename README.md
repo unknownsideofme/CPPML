@@ -30,6 +30,26 @@ A header-only C++17 linear regression project trained with batch gradient descen
 ├── housing.csv         # 20,640-row California Housing dataset (10 columns, 207 blank rows, 1 text column)
 ├── .clangd             # Configures clangd with -std=c++17 (required for std::variant)
 ├── .gitignore
+├── .github/workflows/  # Separate CI workflow per header + benchmark workflow
+│   ├── csv_reader.yml
+│   ├── table.yml
+│   ├── stats.yml
+│   ├── linear.yml
+│   └── benchmark.yml
+├── test/               # Zero-dependency unit tests + mutation testers
+│   ├── test_helpers.h
+│   ├── test_csv_reader.cpp
+│   ├── test_table.cpp
+│   ├── test_stats.cpp
+│   ├── test_linear.cpp
+│   ├── mutate_all.py
+│   ├── mutate_csv_reader.py
+│   ├── mutate_table.py
+│   ├── mutate_stats.py
+│   └── mutate_linear.py
+├── benchmark/          # C++ vs Python / NumPy / scikit-learn comparison
+│   ├── bench_cpp.cpp
+│   └── compare.py
 └── src/
     ├── csv_reader.h    # Single-read pointer-scanning CSV loader
     ├── Table.h         # Mixed-type table, range stats, splitting, scaling, printing
@@ -108,14 +128,59 @@ When prompted (`Enter the path to the csv file :`), type a relative or full path
 | `demo.csv` | 100 | 100 | 5 | All numeric (`area_sqft,bedrooms,age_years,distance_to_city_km,price`) |
 | `housing.csv` | 20,640 | 20,433 | 9 (or 10) | 207 rows have blank `total_bedrooms` (skipped); `ocean_proximity` is text (`NEAR BAY`, `INLAND`, `NEAR OCEAN`, `ISLAND`, `<1H OCEAN`); target `median_house_value` is column 8 |
 
-### Measured Timings on `housing.csv` (`-O3`, median of 5 runs, stdout sunk during `optimise`)
+### Measured Timings on `housing.csv` (median of 5 runs, 80/20 split, 10,000 epochs, `lr = 0.01`, `-O3`)
 
-| Stage | Time | Result |
-|---|---:|---|
-| `CSVReader::read_csv` | ~7.78 ms | `20433 × 9` (down from ~24.7 ms with `stringstream` + `stod`) |
-| `test_train_split` + `split` + `scale` + `apply_scale` | ~1.77 ms | 80/20 split, z-score scaled |
-| `Linear::optimise` (10,000 epochs) | ~540.48 ms | Train cost `28113198110.07 -> 2400334231.80` (train RMSE ≈ `$69,286.86`) |
-| `Linear::predict` (test set, 4,086 rows) | ~0.04 ms | Test RMSE = `$70,902.18` |
+```text
+Stage            Implementation                     Time    vs C++  Notes
+--------------------------------------------------------------------------------------------
+read_csv         C++ CSVReader (-O3)             7.27 ms     1.00x
+read_csv         Python csv + numpy             25.98 ms     3.57x
+
+split+scale      C++ Table (-O3)                 1.72 ms     1.00x
+split+scale      NumPy permutation+zscore        0.82 ms     0.48x
+split+scale      sklearn split+Scaler            1.45 ms     0.84x
+
+train            C++ batch GD (10000)          541.22 ms     1.00x  epochs=10000
+train            NumPy batch GD (10000)        777.83 ms     1.44x  epochs=10000
+train            NumPy lstsq (OLS)               0.71 ms    0.001x  closed-form
+train            sklearn LinearRegression        1.03 ms    0.002x  closed-form
+
+predict (test)   C++ Linear::predict             0.04 ms     1.00x
+predict (test)   NumPy matvec (GD)               0.01 ms     0.32x
+predict (test)   sklearn predict                 0.06 ms     1.64x
+```
+
+### Shared-Split RMSE Comparison (80/20 split, identical rows)
+
+```text
+Model                        Train RMSE     Test RMSE   Test vs C++
+--------------------------------------------------------------------
+C++ batch GD (10000)           69286.86      70902.18         +0.00
+NumPy batch GD (10000)         69286.86      70902.17         -0.01
+NumPy lstsq (OLS)              69284.17      70859.54        -42.63
+sklearn LinearRegression       69284.17      70859.54        -42.63
+```
+
+Run locally (optional: install `pandas` to include `pandas.read_csv`):
+```bash
+python3 benchmark/compare.py
+```
+
+### Tests, Mutation Testing & GitHub Actions
+
+Run unit tests (with sanitizers) and mutation tests locally:
+```bash
+for t in test_csv_reader test_table test_stats test_linear; do
+  g++ -std=c++17 -Wall -Wextra -g -fsanitize=address,undefined "test/$t.cpp" -o "test/$t" && "./test/$t"
+done
+python3 test/mutate_all.py            # or mutate_csv_reader.py / mutate_table.py / mutate_stats.py / mutate_linear.py
+```
+
+Each active header has its own workflow under `.github/workflows/` (`csv_reader.yml`, `table.yml`, `stats.yml`, `linear.yml`) that runs unit tests under both `-g -fsanitize=address,undefined` and `-O3 -DNDEBUG`, followed by that header's mutation suite.
+
+`benchmark.yml` runs `benchmark/compare.py` on every push to `main`, PR, and manual trigger, and stores results in two places on GitHub:
+1. **Actions → Benchmarks → run → Summary** (rendered inline on the run page via `$GITHUB_STEP_SUMMARY`).
+2. **Actions → Benchmarks → run → Artifacts** (`benchmark-results-<sha>`, kept for 90 days as `benchmark_result.txt`).
 
 > Earlier full-run wall-clock comparison on `housing.csv` (10,000 epochs, including terminal progress-bar flushes): `-O0` old code **9.67s** → `-O3` old code **1.27s** → `-O3` flattened single-pass **0.94s**.
 

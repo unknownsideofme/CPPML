@@ -1,0 +1,39 @@
+name: CSVReader Tests
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "src/csv_reader.h"
+      - "src/Table.h"
+      - "test/test_csv_reader.cpp"
+      - "test/test_helpers.h"
+      - "test/mutate_csv_reader.py"
+      - "test/mutate_all.py"
+      - ".github/workflows/csv_reader.yml"
+  pull_request:
+    paths:
+      - "src/csv_reader.h"
+      - "src/Table.h"
+      - "test/test_csv_reader.cpp"
+      - "test/test_helpers.h"
+      - "test/mutate_csv_reader.py"
+      - "test/mutate_all.py"
+      - ".github/workflows/csv_reader.yml"
+  workflow_dispatch:
+
+jobs:
+  test-csv-reader:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run unit tests (ASan + UBSan)
+        run: |
+          g++ -std=c++17 -Wall -Wextra -g -fsanitize=address,undefined test/test_csv_reader.cpp -o /tmp/test_csv_reader
+          /tmp/test_csv_reader
+      - name: Run unit tests (-O3 -DNDEBUG)
+        run: |
+          g++ -std=c++17 -Wall -Wextra -O3 -DNDEBUG test/test_csv_reader.cpp -o /tmp/test_csv_reader_rel
+          /tmp/test_csv_reader_rel
+      - name: Run mutation tests
+        run: python3 test/mutate_csv_reader.py
