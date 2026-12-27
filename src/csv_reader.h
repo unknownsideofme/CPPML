@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <memory>
 #include <stdexcept>
@@ -13,6 +14,9 @@ class CSVReader{
     public:
     static Table* read_csv(const std::string& path,
                            const std::vector<std::string>& drop_cols = {}) {
+        std::error_code ec;
+        if (std::filesystem::is_directory(path, ec))
+            throw std::runtime_error("cannot open directory " + path);
         std::ifstream file(path, std::ios::binary | std::ios::ate);
         if (!file) throw std::runtime_error("cannot open " + path);
         std::streamoff size = file.tellg();
