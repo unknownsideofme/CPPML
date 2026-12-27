@@ -24,11 +24,22 @@ on:
       - ".github/workflows/linear.yml"
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   test-linear:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout repository (SHA-256)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git init --object-format=sha256
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          AUTH=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
+          git -c http.extraheader="AUTHORIZATION: basic ${AUTH}" fetch --depth=1 origin "${GITHUB_REF}"
+          git checkout --force FETCH_HEAD
       - name: Run unit tests (ASan + UBSan)
         run: |
           g++ -std=c++17 -Wall -Wextra -g -fsanitize=address,undefined test/test_linear.cpp -o /tmp/test_linear
