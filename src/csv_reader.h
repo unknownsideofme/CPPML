@@ -69,7 +69,10 @@ class CSVReader{
                 const char* cell_end = comma ? comma : content_end;
                 if (!(col < skip.size() && skip[col])) {
                     // shortcut: skips rows with blank cells; impute mean/median later to keep them.
-                    if (p == cell_end) { skip_row = true; break; }
+                    const char* first_non_ws = p;
+                    while (first_non_ws < cell_end && (*first_non_ws == ' ' || *first_non_ws == '\t'))
+                        first_non_ws++;
+                    if (first_non_ws == cell_end) { skip_row = true; break; }
                     char* parse_end = nullptr;
                     double val = std::strtod(p, &parse_end);
                     while (parse_end < cell_end && (*parse_end == ' ' || *parse_end == '\t'))
