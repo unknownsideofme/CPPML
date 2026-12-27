@@ -98,9 +98,59 @@ static void test_optimise_demo_and_errors() {
   std::cout << "[PASS] test_optimise_demo_and_errors\n";
 }
 
+static void test_train_lapack() {
+  // Exact linear relationship with non-zero bias: y = 3 + 2*x0 - 4*x1
+  Table x;
+  std::vector<double> y;
+  for (int i = -2; i <= 2; i++) {
+    for (int j = -2; j <= 2; j++) {
+      x.table.push_back({double(i), double(j)});
+      y.push_back(3.0 + 2.0 * i - 4.0 * j);
+    }
+  }
+  auto y_orig = y;
+  Linear m(&x, y);
+  m.train(&x, y);
+  CHECK(y == y_orig); // caller's y must not be overwritten
+  auto pred = m.predict(&x);
+  CHECK(m.cost(pred, y) < 1e-18);
+  for (size_t i = 0; i < y.size(); i++) CHECK(approx(pred[i], y[i]));
+
+  // Underdetermined system (rows=2 < cols=3) exercises rhs.resize(cols).
+  Table small;
+  small.table = {{1.0, 2.0}, {3.0, 5.0}};
+  std::vector<double> sy{10.0, 20.0};
+  Linear sm(&small, sy);
+  sm.train(&small, sy);
+  auto sp = sm.predict(&small);
+  CHECK(approx(sp[0], 10.0) && approx(sp[1], 20.0));
+
+  // Unscaled demo.csv hits exact OLS optimum directly.
+  std::unique_ptr<Table> t(CSVReader::read_csv("demo.csv"));
+  auto dy = t->split(static_cast<int>(t->colsize()) - 1);
+  Linear dm(t.get(), dy);
+  dm.train(t.get(), dy);
+  double c = dm.cost(dm.predict(t.get()), dy);
+  CHECK(std::isfinite(c) && c < 70315600.0);
+
+  // Negative cases.
+  Table empty, wrong_cols;
+  wrong_cols.table = {{1.0}, {2.0}};
+  CHECK(throws<std::invalid_argument>([&] { dm.train(&empty, {}); }));
+  CHECK(throws<std::invalid_argument>([&] { dm.train(t.get(), sy); }));
+  CHECK(throws<std::invalid_argument>([&] { dm.train(&wrong_cols, sy); }));
+
+  Table non_num;
+  non_num.table = {{std::string("oops"), 1.0}};
+  Linear nm(&non_num, {1.0});
+  CHECK(throws<std::runtime_error>([&] { nm.train(&non_num, {1.0}); }, "r=0, c=0"));
+  std::cout << "[PASS] test_train_lapack\n";
+}
+
 int main() {
   test_predict_cost_and_gradient();
   test_optimise_exact_fit();
   test_optimise_demo_and_errors();
+  test_train_lapack();
   std::cout << "ALL Linear TESTS PASSED\n";
 }
