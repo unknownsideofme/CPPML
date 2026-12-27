@@ -1,2 +1,4 @@
 archive.zip
 lin
+__pycache__/
+*.dSYM/

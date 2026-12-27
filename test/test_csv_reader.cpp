@@ -1,34 +1,12 @@
 #include "../src/csv_reader.h"
-#include <cstdlib>
+#include "test_helpers.h"
 #include <filesystem>
 #include <fstream>
-#include <iostream>
 #include <memory>
 #include <stdexcept>
-#include <string>
 #include <unistd.h>
 
 namespace fs = std::filesystem;
-
-// Never stripped by -DNDEBUG (unlike C assert).
-#define CHECK(cond)                                                            \
-  do {                                                                         \
-    if (!(cond)) {                                                             \
-      std::cerr << "FAIL " << __FILE__ << ":" << __LINE__ << ": " #cond "\n";  \
-      std::exit(1);                                                            \
-    }                                                                          \
-  } while (0)
-
-template <typename Exc, typename Fn>
-static bool throws(Fn fn, const std::string &expected_substr = "") {
-  try {
-    fn();
-    return false;
-  } catch (const Exc &e) {
-    return expected_substr.empty() ||
-           std::string(e.what()).find(expected_substr) != std::string::npos;
-  }
-}
 
 // RAII temp file: unique per process/test and always deleted on scope exit.
 struct TempCsv {

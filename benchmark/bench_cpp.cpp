@@ -1,0 +1,107 @@
+#include "../src/Linear.h"
+#include "../src/Stats.h"
+#include "../src/Table.h"
+#include "../src/csv_reader.h"
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdlib>
+#include <fstream>
+#include <iomanip>
+#include <iostream>
+#include <memory>
+#include <sstream>
+#include <string>
+#include <vector>
+
+template <typename Setup, typename Fn>
+static double median_ms(int runs, Setup setup, Fn fn) {
+  std::vector<double> samples;
+  samples.reserve(runs);
+  for (int i = 0; i < runs; i++) {
+    setup();
+    auto t0 = std::chrono::steady_clock::now();
+    fn();
+    auto t1 = std::chrono::steady_clock::now();
+    samples.push_back(std::chrono::duration<double, std::milli>(t1 - t0).count());
+  }
+  std::sort(samples.begin(), samples.end());
+  return samples[samples.size() / 2];
+}
+
+static void dump_split(const std::string &path, const Table &x,
+                       const std::vector<double> &y) {
+  std::ofstream out(path);
+  out << std::setprecision(17);
+  for (size_t i = 0; i < x.table.size(); i++) {
+    for (size_t j = 0; j < x.table[i].size(); j++)
+      out << x.num(i, j) << ",";
+    out << y[i] << "\n";
+  }
+}
+
+int main(int argc, char **argv) {
+  constexpr int runs = 5;
+  int epochs = (argc > 1) ? std::atoi(argv[1]) : 10000;
+  double split_ratio = (argc > 2) ? std::atof(argv[2]) : 0.2;
+  std::string dump_dir = (argc > 3) ? argv[3] : "";
+
+  // Time read_csv without counting the destruction of the previous Table.
+  std::unique_ptr<Table> base;
+  double read_ms = median_ms(
+      runs, [&] { base.reset(); },
+      [&] { base.reset(CSVReader::read_csv("housing.csv", {"ocean_proximity"})); });
+
+  // Time split+scale without counting the deep copy of base.
+  Table tmp, tr_tmp, te_tmp;
+  double scale_ms = median_ms(
+      runs, [&] { tmp = *base; },
+      [&] {
+        tmp.test_train_split(&tr_tmp, &te_tmp, split_ratio);
+        tr_tmp.split(static_cast<int>(tr_tmp.colsize()) - 1);
+        te_tmp.split(static_cast<int>(te_tmp.colsize()) - 1);
+        auto scaler = tr_tmp.scale();
+        te_tmp.apply_scale(scaler);
+      });
+
+  // Prepare one fixed split (optionally dump raw split so Python evaluates the exact same rows).
+  Table tr, te;
+  base->test_train_split(&tr, &te, split_ratio);
+  auto y_tr = tr.split(static_cast<int>(tr.colsize()) - 1);
+  auto y_te = te.split(static_cast<int>(te.colsize()) - 1);
+  if (!dump_dir.empty()) {
+    dump_split(dump_dir + "/train.csv", tr, y_tr);
+    dump_split(dump_dir + "/test.csv", te, y_te);
+  }
+  auto scaler = tr.scale();
+  te.apply_scale(scaler);
+
+  // Time only optimise() (evaluation happens outside the timer).
+  std::ostringstream sink;
+  Linear trained(&tr, y_tr);
+  auto *old = std::cout.rdbuf(sink.rdbuf());
+  double opt_ms = median_ms(
+      runs, [&] { trained = Linear(&tr, y_tr); },
+      [&] { trained.optimise(&tr, y_tr, epochs); });
+  std::cout.rdbuf(old);
+
+  double train_rmse = std::sqrt(2.0 * trained.cost(trained.predict(&tr), y_tr));
+  double test_rmse = Stats<double>::rmse(trained.predict(&te), y_te);
+
+  volatile double keep = 0.0;
+  double pred_ms = median_ms(
+      runs, [] {},
+      [&] {
+        auto p = trained.predict(&te);
+        keep = p[0];
+      });
+  (void)keep;
+
+  std::cout << std::fixed << std::setprecision(4);
+  std::cout << "read_ms=" << read_ms << "\n"
+            << "split_scale_ms=" << scale_ms << "\n"
+            << "train_ms=" << opt_ms << "\n"
+            << "predict_ms=" << pred_ms << "\n"
+            << "train_rmse=" << train_rmse << "\n"
+            << "test_rmse=" << test_rmse << "\n";
+}

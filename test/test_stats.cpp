@@ -1,33 +1,7 @@
 #include "../src/Stats.h"
-#include <cmath>
-#include <cstdlib>
-#include <iostream>
+#include "test_helpers.h"
 #include <stdexcept>
-#include <string>
 #include <vector>
-
-#define CHECK(cond)                                                            \
-  do {                                                                         \
-    if (!(cond)) {                                                             \
-      std::cerr << "FAIL " << __FILE__ << ":" << __LINE__ << ": " #cond "\n";  \
-      std::exit(1);                                                            \
-    }                                                                          \
-  } while (0)
-
-template <typename Exc, typename Fn>
-static bool throws(Fn fn, const std::string &expected_substr = "") {
-  try {
-    fn();
-    return false;
-  } catch (const Exc &e) {
-    return expected_substr.empty() ||
-           std::string(e.what()).find(expected_substr) != std::string::npos;
-  }
-}
-
-static bool approx(double a, double b, double eps = 1e-9) {
-  return std::fabs(a - b) < eps;
-}
 
 static void test_summary_stats() {
   std::vector<double> v{1.0, 3.0};

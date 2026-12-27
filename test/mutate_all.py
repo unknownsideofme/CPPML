@@ -207,6 +207,7 @@ def run_suite(name: str, header_rel: str, test_rel: str, mutants: list) -> tuple
         tmp = pathlib.Path(td)
         shutil.copytree(ROOT / "src", tmp / "src")
         (tmp / "test").mkdir()
+        shutil.copy2(ROOT / "test" / "test_helpers.h", tmp / "test" / "test_helpers.h")
         test_cpp = tmp / test_rel
         shutil.copy2(ROOT / test_rel, test_cpp)
         bin_path = tmp / "test_bin"
