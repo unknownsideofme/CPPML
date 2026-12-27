@@ -7,24 +7,34 @@
 #include <stdexcept>
 #include <vector>
 #include "Stats.h"
+#include <string>
+#include <variant>
+
+using Cell = std::variant<double, std::string>;
 
 class Table {
 public:
-  std::vector<std::vector<double>> table;
+  std::vector<std::vector<Cell>> table;
 
   bool isEmpty() { return table.empty(); }
   size_t size() { return rowsize() * colsize(); }
   size_t colsize() { return table.empty() ? 0 : table[0].size(); }
   size_t rowsize() { return table.size(); }
 
+  double num(size_t r, size_t c) const {
+    if (auto *v = std::get_if<double>(&table[r][c])) return *v;
+    throw std::runtime_error("non-numeric cell at r=" + std::to_string(r) +
+                             ", c=" + std::to_string(c));
+  }
+
   double colmax(int idx, size_t l, size_t r) {
     if (idx < 0 || static_cast<size_t>(idx) >= colsize() || l > r ||
         r >= rowsize()) {
       throw std::out_of_range("Index out of bounds");
     }
-    double ans = this->table[l][idx];
+    double ans = num(l, idx);
     for (size_t i = l + 1; i <= r; i++) {
-      ans = std::max(ans, this->table[i][idx]);
+      ans = std::max(ans, num(i, idx));
     }
     return ans;
   }
@@ -33,9 +43,9 @@ public:
         r >= rowsize()) {
       throw std::out_of_range("Index out of bounds");
     }
-    double ans = this->table[l][idx];
+    double ans = num(l, idx);
     for (size_t i = l + 1; i <= r; i++) {
-      ans = std::min(ans, this->table[i][idx]);
+      ans = std::min(ans, num(i, idx));
     }
     return ans;
   }
@@ -44,9 +54,9 @@ public:
         r >= rowsize()) {
       throw std::out_of_range("Index out of bounds");
     }
-    double ans = this->table[l][idx];
+    double ans = num(l, idx);
     for (size_t i = l + 1; i <= r; i++) {
-      ans += this->table[i][idx];
+      ans += num(i, idx);
     }
     return ans / (r - l + 1);
   }
@@ -56,9 +66,9 @@ public:
         r >= colsize()) {
       throw std::out_of_range("Index out of bounds");
     }
-    double ans = this->table[idx][l];
+    double ans = num(idx, l);
     for (size_t i = l + 1; i <= r; i++) {
-      ans = std::max(ans, this->table[idx][i]);
+      ans = std::max(ans, num(idx, i));
     }
     return ans;
   }
@@ -67,9 +77,9 @@ public:
         r >= colsize()) {
       throw std::out_of_range("Index out of bounds");
     }
-    double ans = this->table[idx][l];
+    double ans = num(idx, l);
     for (size_t i = l + 1; i <= r; i++) {
-      ans = std::min(ans, this->table[idx][i]);
+      ans = std::min(ans, num(idx, i));
     }
     return ans;
   }
@@ -78,9 +88,9 @@ public:
         r >= colsize()) {
       throw std::out_of_range("Index out of bounds");
     }
-    double ans = this->table[idx][l];
+    double ans = num(idx, l);
     for (size_t i = l + 1; i <= r; i++) {
-      ans += this->table[idx][i];
+      ans += num(idx, i);
     }
     return ans / (r - l + 1);
   }
@@ -90,23 +100,17 @@ public:
       throw std::out_of_range("Index out of bounds");
     }
     for (size_t i = 0; i < rowsize(); i++) {
-      ans.push_back(this->table[i][idx]);
+      ans.push_back(num(i, idx));
       this->table[i].erase(this->table[i].begin() + idx);
     }
     return ans;
   }
 
   // shortcut: scales in place without returning mean/std; return stats when predicting on new data.
-  void scale() {
-    Stats<double> stats;
-    for (size_t j = 0; j < colsize(); j++) stats.std_scaling(table, j);
-  }
+  void scale() { apply_scaler(true); }
 
   // shortcut: scales in place without returning min/max; return stats when scaling test/new data.
-  void min_max_scale() {
-    Stats<double> stats;
-    for (size_t j = 0; j < colsize(); j++) stats.min_max_scaling(table, j);
-  }
+  void min_max_scale() { apply_scaler(false); }
   // shortcut: fixed seed 255 for reproducible splits; pass a seed or use std::mt19937 if needed.
   size_t rand_int(size_t lower, size_t upper) {
     return std::rand() % (upper - lower + 1) + lower;
@@ -114,6 +118,8 @@ public:
   void test_train_split( Table *train, Table *test, double ratio) {
     if ( !train || !test)
       throw std::invalid_argument("null table pointer");
+    if (test == this || test == train)
+      throw std::invalid_argument("test must be distinct from source and train");
     if (ratio < 0.0 || ratio > 1.0)
       throw std::invalid_argument("ratio must be in [0, 1]");
     std::srand(255);
@@ -137,10 +143,25 @@ public:
   }
 
 private:
+  void apply_scaler(bool zscore) {
+    size_t m = rowsize(), n = colsize();
+    if (m == 0) return;
+    Stats<double> stats;
+    std::vector<double> col(m);
+    for (size_t j = 0; j < n; j++) {
+      if (!std::holds_alternative<double>(table[0][j])) continue;
+      for (size_t i = 0; i < m; i++) col[i] = num(i, j);
+      if (zscore) stats.std_scaling(col);
+      else stats.min_max_scaling(col);
+      for (size_t i = 0; i < m; i++) table[i][j] = col[i];
+    }
+  }
   void print_rows(size_t start, size_t end) const {
     for (size_t i = start; i < end; i++) {
-      for (size_t j = 0; j < table[i].size(); j++)
-        std::cout << (j ? "," : "") << table[i][j];
+      for (size_t j = 0; j < table[i].size(); j++) {
+        if (j) std::cout << ",";
+        std::visit([](const auto &v) { std::cout << v; }, table[i][j]);
+      }
       std::cout << "\n";
     }
   }

@@ -12,25 +12,23 @@ int main() {
     cout << "Enter the path to the csv file : \n  ";
     string file_path;
     getline(cin, file_path);
-    Table *data = CSVReader::read_csv(file_path, {"ocean_proximity"});
+    unique_ptr<Table> data(CSVReader::read_csv(file_path, {"ocean_proximity"}));
     cout << "loaded " << data->rowsize() << "x" << data->colsize() << "\n";
     data->head() ; 
 
-    Table* train = new Table(); Table* test = new Table() ;
-    data->test_train_split(train,  test, 0.2) ; 
+    Table train, test;
+    data->test_train_split(&train, &test, 0.2);
 
-    vector<double> y_train = train->split(train->colsize()-1);
-    vector<double> y_test = test->split(test->colsize()-1);
+    vector<double> y_train = train.split(train.colsize()-1);
+    vector<double> y_test = test.split(test.colsize()-1);
 
-    train->scale(); 
-    Linear model ( train , y_train) ; 
-    double before = model.cost(model.multiply(train), y_train); 
-    model.optimise(train, y_train, 10000);
-    double after = model.cost(model.multiply(train), y_train);
+    train.scale(); 
+    Linear model(&train, y_train);
+    double before = model.cost(model.multiply(&train), y_train);
+    model.optimise(&train, y_train, 10000);
+    double after = model.cost(model.multiply(&train), y_train);
     assert(isfinite(after) && after < before);
     cout << fixed << setprecision(2) << "cost: " << before << " -> " << after << "\n";
-    delete data; 
-    delete test;
 
     
   } catch (const exception &e) {

@@ -25,7 +25,7 @@ public:
     for (size_t j = 0; j < x->rowsize(); j++) {
       double ans = w[0];
       for (size_t i = 0; i < n; i++) {
-        ans += w[i + 1] * x->table[j][i];
+        ans += w[i + 1] * x->num(j, i);
       }
       res[j] = ans;
     }
@@ -50,7 +50,7 @@ public:
       double err = h[i] - y[i];
       grad[0] += err;
       for (size_t j = 0; j < n; j++) {
-        grad[j + 1] += err * x->table[i][j];
+        grad[j + 1] += err * x->num(i, j);
       }
     }
     for (double &g : grad) g /= m;
@@ -64,7 +64,8 @@ public:
     // Flatten once so every epoch reads contiguous memory with zero heap allocations.
     std::vector<double> flat(m * n);
     for (size_t row = 0; row < m; row++)
-      std::copy_n(x->table[row].data(), n, &flat[row * n]);
+      for (size_t i = 0; i < n; i++)
+        flat[row * n + i] = x->num(row, i);
 
     std::vector<double> grad(n + 1);
     double inv_m = 1.0 / m;
