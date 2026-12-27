@@ -19,7 +19,7 @@ public:
     w = std::vector<double>(n + 1, 0.0);
     lr = 0.01;
   }
-  std::vector<double> multiply(Table *x) {
+  std::vector<double> predict(Table *x) {
     if (x->colsize() != n) throw std::invalid_argument("feature count mismatch");
     std::vector<double> res(x->rowsize());
     for (size_t j = 0; j < x->rowsize(); j++) {

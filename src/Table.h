@@ -8,6 +8,7 @@
 #include <vector>
 #include "Stats.h"
 #include <string>
+#include <utility>
 #include <variant>
 
 using Cell = std::variant<double, std::string>;
@@ -106,11 +107,49 @@ public:
     return ans;
   }
 
-  // shortcut: scales in place without returning mean/std; return stats when predicting on new data.
-  void scale() { apply_scaler(true); }
+  std::vector<std::pair<double, double>> scale() {
+    size_t m = rowsize(), n = colsize();
+    std::vector<std::pair<double, double>> stats(n, {0.0, 0.0});
+    if (m == 0) return stats;
+    for (size_t j = 0; j < n; j++) {
+      if (!std::holds_alternative<double>(table[0][j])) continue;
+      double mean = colmean(static_cast<int>(j), 0, m - 1);
+      double var = 0.0;
+      for (size_t i = 0; i < m; i++) {
+        double d = num(i, j) - mean;
+        var += d * d;
+      }
+      stats[j] = {mean, std::sqrt(var / m)};
+    }
+    apply_scale(stats);
+    return stats;
+  }
+
+  void apply_scale(const std::vector<std::pair<double, double>> &stats) {
+    size_t m = rowsize(), n = colsize();
+    if (m == 0) return;
+    if (stats.size() != n) throw std::invalid_argument("scaler column mismatch");
+    for (size_t j = 0; j < n; j++) {
+      if (!std::holds_alternative<double>(table[0][j])) continue;
+      auto [mean, sd] = stats[j];
+      for (size_t i = 0; i < m; i++)
+        table[i][j] = (sd == 0.0) ? 0.0 : (num(i, j) - mean) / sd;
+    }
+  }
 
   // shortcut: scales in place without returning min/max; return stats when scaling test/new data.
-  void min_max_scale() { apply_scaler(false); }
+  void min_max_scale() {
+    size_t m = rowsize(), n = colsize();
+    if (m == 0) return;
+    Stats<double> stats;
+    std::vector<double> col(m);
+    for (size_t j = 0; j < n; j++) {
+      if (!std::holds_alternative<double>(table[0][j])) continue;
+      for (size_t i = 0; i < m; i++) col[i] = num(i, j);
+      stats.min_max_scaling(col);
+      for (size_t i = 0; i < m; i++) table[i][j] = col[i];
+    }
+  }
   // shortcut: fixed seed 255 for reproducible splits; pass a seed or use std::mt19937 if needed.
   size_t rand_int(size_t lower, size_t upper) {
     return std::rand() % (upper - lower + 1) + lower;
@@ -143,19 +182,6 @@ public:
   }
 
 private:
-  void apply_scaler(bool zscore) {
-    size_t m = rowsize(), n = colsize();
-    if (m == 0) return;
-    Stats<double> stats;
-    std::vector<double> col(m);
-    for (size_t j = 0; j < n; j++) {
-      if (!std::holds_alternative<double>(table[0][j])) continue;
-      for (size_t i = 0; i < m; i++) col[i] = num(i, j);
-      if (zscore) stats.std_scaling(col);
-      else stats.min_max_scaling(col);
-      for (size_t i = 0; i < m; i++) table[i][j] = col[i];
-    }
-  }
   void print_rows(size_t start, size_t end) const {
     for (size_t i = start; i < end; i++) {
       for (size_t j = 0; j < table[i].size(); j++) {

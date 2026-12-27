@@ -1,3 +1,4 @@
+#include "src/Stats.h"
 #include "src/Table.h"
 #include "src/csv_reader.h"
 #include <bits/stdc++.h>
@@ -22,15 +23,17 @@ int main() {
     vector<double> y_train = train.split(train.colsize()-1);
     vector<double> y_test = test.split(test.colsize()-1);
 
-    train.scale(); 
+    auto scaler = train.scale();
+    test.apply_scale(scaler);
     Linear model(&train, y_train);
-    double before = model.cost(model.multiply(&train), y_train);
+    double before = model.cost(model.predict(&train), y_train);
     model.optimise(&train, y_train, 10000);
-    double after = model.cost(model.multiply(&train), y_train);
+    double after = model.cost(model.predict(&train), y_train);
     assert(isfinite(after) && after < before);
     cout << fixed << setprecision(2) << "cost: " << before << " -> " << after << "\n";
 
-    
+    vector<double> y_pred = model.predict(&test) ; 
+    cout << fixed << setprecision(2) << "test rmse: " << Stats<double>::rmse(y_pred, y_test) << "\n";
   } catch (const exception &e) {
     cerr << "error: " << e.what() << "\n";
     return 1;

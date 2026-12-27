@@ -8,7 +8,7 @@ template <typename T>
 
 class Stats{
     public: 
-    T mean ( std::vector<T> &vec){
+    static T mean ( std::vector<T> &vec){
         T sum = 0 ; 
         for(auto &it: vec) sum+= it ; 
         T mean = sum / T(vec.size()) ; 
@@ -17,7 +17,7 @@ class Stats{
 
     }
 
-    T variance( std::vector<T> &vec){
+    static T variance( std::vector<T> &vec){
         T mean = Stats::mean(vec) ; 
         T sum = 0 ; 
         for(size_t i =0 ; i< vec.size() ; i++){
@@ -28,12 +28,12 @@ class Stats{
         return var ; 
     }
 
-    T std_deviation( std::vector<T> & vec){
+    static T std_deviation( std::vector<T> & vec){
         T deviation = sqrt( Stats::variance( vec )) ; 
         return deviation ; 
     }
 
-    void min_max_scaling ( std::vector<T> &vec){
+    static void min_max_scaling ( std::vector<T> &vec){
         if (vec.empty()) return;
         T min_val = vec[0] , max_value = vec[0] ; 
         for(size_t i =1 ; i< vec.size() ; i++ ){
@@ -49,7 +49,7 @@ class Stats{
             vec[i] = (range == T(0)) ? T(0) : (vec[i] - min_val) / range ;
         }
     }
-    void min_max_scaling(std::vector<std::vector<T>> &vec, size_t col) {
+    static void min_max_scaling(std::vector<std::vector<T>> &vec, size_t col) {
         if (vec.empty()) return;
         if (col >= vec[0].size()) throw std::out_of_range("Index out of bounds");
         size_t m = vec.size();
@@ -64,7 +64,7 @@ class Stats{
         }
     }
 
-    void std_scaling(std::vector<T> &vec) {
+    static void std_scaling(std::vector<T> &vec) {
         if (vec.empty()) return;
         T m = mean(vec);
         T sd = std::sqrt(variance(vec));
@@ -72,7 +72,7 @@ class Stats{
             vec[i] = (sd == T(0)) ? T(0) : (vec[i] - m) / sd;
         }
     }
-    void std_scaling(std::vector<std::vector<T>> &vec, size_t col) {
+    static void std_scaling(std::vector<std::vector<T>> &vec, size_t col) {
         if (vec.empty()) return;
         if (col >= vec[0].size() || col < 0 ) throw std::out_of_range("Index out of bounds");
         size_t m = vec.size();
@@ -88,6 +88,17 @@ class Stats{
         for (size_t i = 0; i < m; i++) {
             vec[i][col] = (sd == T(0)) ? T(0) : (vec[i][col] - mean_val) / sd;
         }
+    }
+
+     static T rmse(const std::vector<T> &y_pred, const std::vector<T> &y_true) {
+        if (y_pred.empty() || y_pred.size() != y_true.size())
+            throw std::invalid_argument("prediction/label mismatch");
+        T sum = 0;
+        for (size_t i = 0; i < y_pred.size(); i++) {
+            T d = y_pred[i] - y_true[i];
+            sum += d * d;
+        }
+        return std::sqrt(sum / T(y_pred.size())); // computes RMSE, not MSE
     }
     
     
