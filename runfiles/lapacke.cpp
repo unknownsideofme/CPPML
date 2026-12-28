@@ -1,5 +1,5 @@
-#include "src/Table.h"
-#include "src/csv_reader.h"
+#include "../src/Table.h"
+#include "../src/csv_reader.h"
 #include <iostream>
 #include <lapacke.h>
 #include <memory>

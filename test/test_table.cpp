@@ -34,7 +34,7 @@ static void test_dimensions_and_num() {
 }
 
 static void test_range_stats() {
-  std::unique_ptr<Table> t(CSVReader::read_csv("demo.csv"));
+  std::unique_ptr<Table> t(CSVReader::read_csv("datasets/demo.csv"));
   CHECK(t->colmin(1, 0, 99) == 1.0 && t->colmax(1, 0, 99) == 5.0);
   CHECK(t->colmin(0, 0, 0) == 678.0 && t->colmax(0, 0, 0) == 678.0);
   CHECK(approx(t->colmean(0, 0, 1), (678.0 + 2048.0) / 2.0));
@@ -127,8 +127,8 @@ static std::vector<std::vector<double>> rows_of(const Table &t) {
 }
 
 static void test_train_split() {
-  std::unique_ptr<Table> orig(CSVReader::read_csv("demo.csv"));
-  std::unique_ptr<Table> orig2(CSVReader::read_csv("demo.csv"));
+  std::unique_ptr<Table> orig(CSVReader::read_csv("datasets/demo.csv"));
+  std::unique_ptr<Table> orig2(CSVReader::read_csv("datasets/demo.csv"));
   auto expected = rows_of(*orig);
   std::sort(expected.begin(), expected.end());
 
@@ -185,7 +185,7 @@ static void test_train_split() {
 }
 
 static void test_head_tail() {
-  std::unique_ptr<Table> t(CSVReader::read_csv("demo.csv"));
+  std::unique_ptr<Table> t(CSVReader::read_csv("datasets/demo.csv"));
   auto h = capture_stdout([&] { t->head(); });
   auto tl = capture_stdout([&] { t->tail(); });
   CHECK(std::count(h.begin(), h.end(), '\n') == 25);

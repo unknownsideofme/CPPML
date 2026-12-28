@@ -69,7 +69,7 @@ static void test_optimise_exact_fit() {
 }
 
 static void test_optimise_demo_and_errors() {
-  std::unique_ptr<Table> t(CSVReader::read_csv("demo.csv"));
+  std::unique_ptr<Table> t(CSVReader::read_csv("datasets/demo.csv"));
   auto y = t->split(static_cast<int>(t->colsize()) - 1);
   t->scale();
   Linear m(t.get(), y);
@@ -119,7 +119,7 @@ static void test_train_lapack() {
   CHECK(approx(sp[0], 10.0) && approx(sp[1], 20.0));
 
   // Unscaled demo.csv hits exact OLS optimum directly.
-  std::unique_ptr<Table> t(CSVReader::read_csv("demo.csv"));
+  std::unique_ptr<Table> t(CSVReader::read_csv("datasets/demo.csv"));
   auto dy = t->split(static_cast<int>(t->colsize()) - 1);
   Linear dm(t.get(), dy);
   dm.train(t.get(), dy);

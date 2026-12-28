@@ -50,7 +50,7 @@ int main(int argc, char **argv) {
   std::unique_ptr<Table> base;
   double read_ms = median_ms(
       runs, [&] { base.reset(); },
-      [&] { base.reset(CSVReader::read_csv("housing.csv", {"ocean_proximity"})); });
+      [&] { base.reset(CSVReader::read_csv("datasets/housing.csv", {"ocean_proximity"})); });
 
   // Time split+scale without counting the deep copy of base.
   Table tmp, tr_tmp, te_tmp;

@@ -28,7 +28,7 @@ struct TempCsv {
 };
 
 static void test_demo_csv() {
-  std::unique_ptr<Table> t(CSVReader::read_csv("demo.csv"));
+  std::unique_ptr<Table> t(CSVReader::read_csv("datasets/demo.csv"));
   CHECK(t->rowsize() == 100);
   CHECK(t->colsize() == 5);
   CHECK(t->num(0, 0) == 678.0 && t->num(0, 4) == 157453.85);
@@ -37,14 +37,26 @@ static void test_demo_csv() {
 }
 
 static void test_housing_csv() {
-  std::unique_ptr<Table> dropped(CSVReader::read_csv("housing.csv", {"ocean_proximity"}));
+  std::unique_ptr<Table> dropped(CSVReader::read_csv("datasets/housing.csv", {"ocean_proximity"}));
   CHECK(dropped->rowsize() == 20433 && dropped->colsize() == 9);
   CHECK(dropped->num(0, 0) == -122.23 && dropped->num(0, 8) == 452600.0);
 
-  std::unique_ptr<Table> mixed(CSVReader::read_csv("housing.csv"));
+  std::unique_ptr<Table> mixed(CSVReader::read_csv("datasets/housing.csv"));
   CHECK(mixed->rowsize() == 20433 && mixed->colsize() == 10);
   CHECK(std::get<std::vector<std::string>>(mixed->cols[9])[0] == "NEAR BAY");
   std::cout << "[PASS] test_housing_csv\n";
+}
+
+static void test_bank_csv() {
+  std::unique_ptr<Table> t(CSVReader::read_csv("datasets/bank.csv", {}, ';'));
+  CHECK(t->rowsize() == 41188 && t->colsize() == 21);
+  CHECK(t->is_numeric(0) && t->num(0, 0) == 56.0);
+  CHECK(!t->is_numeric(1) && t->str_col(1)[0] == "housemaid");
+  CHECK(!t->is_numeric(20) && t->str_col(20)[0] == "no");
+
+  std::unique_ptr<Table> dropped(CSVReader::read_csv("datasets/bank.csv", {"job", "y"}, ';'));
+  CHECK(dropped->rowsize() == 41188 && dropped->colsize() == 19);
+  std::cout << "[PASS] test_bank_csv\n";
 }
 
 static void test_edge_cases() {
@@ -89,6 +101,13 @@ static void test_edge_cases() {
   CHECK(approx(tp->num(1, 1), 0.1234567890123456, 1e-12));
   CHECK(approx(tp->num(2, 1), 12345678901234567890.0, 1e6));
 
+  // Custom delimiter + quote stripping (headers, strings, quoted numbers, empty quoted cells).
+  TempCsv semi("semi.csv", "\"a\";\"drop\";\"label\"\n\"1.5\";\"x\";\"ok\"\n\"2\";\"y\";\"\"\n3;\"z\";\"end\"\n");
+  std::unique_ptr<Table> ts(CSVReader::read_csv(semi.str(), {"drop"}, ';'));
+  CHECK(ts->rowsize() == 2 && ts->colsize() == 2);
+  CHECK(ts->is_numeric(0) && ts->num(0, 0) == 1.5 && ts->num(1, 0) == 3.0);
+  CHECK(!ts->is_numeric(1) && ts->str_col(1)[0] == "ok" && ts->str_col(1)[1] == "end");
+
   std::cout << "[PASS] test_edge_cases\n";
 }
 
@@ -131,12 +150,20 @@ static void test_negative_cases() {
   std::unique_ptr<Table> tad(CSVReader::read_csv(all_drop.str(), {"a", "b"}));
   CHECK(tad->colsize() == 0 && tad->isEmpty());
 
+  // Invalid delimiters are rejected.
+  for (char bad : {'\n', '\r', '"', '\0'}) {
+    CHECK(throws<std::invalid_argument>([&] {
+      std::unique_ptr<Table>(CSVReader::read_csv(all_drop.str(), {}, bad));
+    }));
+  }
+
   std::cout << "[PASS] test_negative_cases\n";
 }
 
 int main() {
   test_demo_csv();
   test_housing_csv();
+  test_bank_csv();
   test_edge_cases();
   test_negative_cases();
   std::cout << "ALL CSVReader TESTS PASSED\n";

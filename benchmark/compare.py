@@ -8,7 +8,10 @@ Optional: install pandas to include pandas.read_csv automatically:
   pip install pandas
 """
 import csv
+import datetime
+import os
 import pathlib
+import platform
 import statistics
 import subprocess
 import sys
@@ -17,7 +20,7 @@ import time
 import numpy as np
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-CSV_PATH = ROOT / "housing.csv"
+CSV_PATH = ROOT / "datasets" / "housing.csv"
 RUNS = 5
 SPLIT_RATIO = 0.2
 EPOCHS = 10000
@@ -140,7 +143,39 @@ def format_ratio(ms, cpp_ms):
 def print_row(stage, impl, ms, cpp_ms, extra=""):
     print(f"{stage:<16} {impl:<26} {ms:9.2f} ms  {format_ratio(ms, cpp_ms):>8}  {extra}")
 
+def cpu_model():
+    system = platform.system()
+    if system == "Darwin":
+        out = subprocess.run(["sysctl", "-n", "machdep.cpu.brand_string"],
+                             capture_output=True, text=True)
+        if out.returncode == 0 and out.stdout.strip():
+            return out.stdout.strip()
+    elif system == "Linux":
+        try:
+            for line in pathlib.Path("/proc/cpuinfo").read_text().splitlines():
+                if line.startswith("model name"):
+                    return line.split(":", 1)[1].strip()
+        except OSError:
+            pass
+    return platform.processor() or "unknown"
+
+def run_env_summary():
+    now = datetime.datetime.now().astimezone().strftime("%a %Y-%m-%d %H:%M:%S %Z")
+    plat = f"{platform.system()} {platform.release()} ({platform.machine()})"
+    cores = os.cpu_count() or "?"
+    env = f"{plat} | {cpu_model()} ({cores} cores)"
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        image = os.environ.get("ImageOS") or os.environ.get("RUNNER_OS") or "unknown"
+        ver = os.environ.get("ImageVersion", "")
+        env += f" | GitHub Actions: {image}" + (f" ({ver})" if ver else "")
+    else:
+        env += " | local"
+    return now, env
+
 def main():
+    when, env = run_env_summary()
+    print(f"Date:     {when}")
+    print(f"Platform: {env}")
     print(f"Benchmarking housing.csv (median of {RUNS} runs, "
           f"{round((1 - SPLIT_RATIO) * 100)}/{round(SPLIT_RATIO * 100)} split, "
           f"{EPOCHS} epochs, lr={LR})\n")

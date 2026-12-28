@@ -1,9 +1,9 @@
-#include "src/Stats.h"
-#include "src/Table.h"
-#include "src/csv_reader.h"
+#include "../src/Stats.h"
+#include "../src/Table.h"
+#include "../src/csv_reader.h"
 #include <bits/stdc++.h>
 #include <vector>
-#include "src/Linear.h"
+#include "../src/Linear.h"
 using namespace std;
 
 

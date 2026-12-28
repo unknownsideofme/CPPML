@@ -1,0 +1,254 @@
+#pragma once
+#include "Table.h"
+#include <algorithm>
+#include <cmath>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+class Logistic {
+private:
+  size_t n;
+  double lambda; // L2 penalty strength (lambda = 1 / C to match sklearn)
+  std::vector<double> w;
+
+  static void check_binary_labels(const std::vector<double> &y) {
+    for (size_t i = 0; i < y.size(); i++) {
+      if (y[i] != 0.0 && y[i] != 1.0)
+        throw std::invalid_argument("label must be 0 or 1 at i=" + std::to_string(i));
+    }
+  }
+
+  static double dot(const std::vector<double> &a, const std::vector<double> &b) {
+    double s = 0.0;
+    for (size_t i = 0; i < a.size(); i++) s += a[i] * b[i];
+    return s;
+  }
+
+  // Summed log-loss + (lambda/2)*||w[1..n]||^2 so lambda = 1/C matches sklearn.
+  double loss_and_grad(const std::vector<double> &flat, const std::vector<double> &y,
+                       const std::vector<double> &weights,
+                       std::vector<double> &grad, bool need_grad = true) const {
+    size_t m = y.size();
+    if (need_grad) std::fill(grad.begin(), grad.end(), 0.0);
+    double total = 0.0;
+    for (size_t row = 0; row < m; row++) {
+      const double *xr = &flat[row * n];
+      double z = weights[0];
+      for (size_t j = 0; j < n; j++) z += weights[j + 1] * xr[j];
+      // Overflow-safe log(1 + exp(z)) - y*z (no clamping needed).
+      total += std::log1p(std::exp(-std::fabs(z))) + (z > 0.0 ? z : 0.0) - y[row] * z;
+      if (need_grad) {
+        double err = sigmoid(z) - y[row];
+        grad[0] += err;
+        for (size_t j = 0; j < n; j++) grad[j + 1] += err * xr[j];
+      }
+    }
+    if (lambda > 0.0) {
+      double reg = 0.0;
+      for (size_t j = 1; j <= n; j++) {
+        reg += weights[j] * weights[j];
+        if (need_grad) grad[j] += lambda * weights[j];
+      }
+      total += 0.5 * lambda * reg;
+    }
+    return total;
+  }
+
+  static double grad_inf_norm(const std::vector<double> &g) {
+    double g_inf = 0.0;
+    for (double v : g) {
+      if (!std::isfinite(v))
+        throw std::runtime_error("non-finite gradient in train()");
+      g_inf = std::max(g_inf, std::fabs(v));
+    }
+    return g_inf;
+  }
+
+public:
+  Logistic(Table *x, const std::vector<double> &y, double lambda = 1.0)
+      : lambda(lambda) {
+    if (!x) throw std::invalid_argument("null table pointer");
+    if (x->rowsize() != y.size()) throw std::invalid_argument("row/label mismatch");
+    if (lambda < 0.0 || !std::isfinite(lambda))
+      throw std::invalid_argument("lambda must be finite and >= 0");
+    check_binary_labels(y);
+    n = x->colsize();
+    w.assign(n + 1, 0.0);
+  }
+
+  static double sigmoid(double z) {
+    if (z >= 0.0) return 1.0 / (1.0 + std::exp(-z));
+    double e = std::exp(z);
+    return e / (1.0 + e);
+  }
+
+  const std::vector<double> &weights() const { return w; }
+
+  // Column-major SIMD-friendly probability prediction.
+  std::vector<double> predict_proba(Table *x) const {
+    if (!x || x->colsize() != n) throw std::invalid_argument("feature count mismatch");
+    size_t m = x->rowsize();
+    std::vector<double> res(m, w[0]);
+    for (size_t j = 0; j < n; j++) {
+      const auto &col = x->num_col(j);
+      double wj = w[j + 1];
+      for (size_t i = 0; i < m; i++) res[i] += wj * col[i];
+    }
+    for (double &v : res) v = sigmoid(v);
+    return res;
+  }
+
+  std::vector<double> predict(Table *x, double threshold = 0.5) const {
+    auto proba = predict_proba(x);
+    for (double &p : proba) p = (p >= threshold) ? 1.0 : 0.0;
+    return proba;
+  }
+
+  // Mean binary cross-entropy for evaluation (matches sklearn.metrics.log_loss).
+  double cost(const std::vector<double> &h, const std::vector<double> &y) const {
+    size_t m = h.size();
+    if (m == 0 || m != y.size()) throw std::invalid_argument("row/label mismatch");
+    check_binary_labels(y);
+    constexpr double eps = 1e-15;
+    double total = 0.0;
+    for (size_t i = 0; i < m; i++) {
+      if (!std::isfinite(h[i]))
+        throw std::invalid_argument("non-finite probability at i=" + std::to_string(i));
+      double p = std::clamp(h[i], eps, 1.0 - eps);
+      total -= y[i] * std::log(p) + (1.0 - y[i]) * std::log(1.0 - p);
+    }
+    return total / static_cast<double>(m);
+  }
+
+  // Unregularized data-only mean gradient (matching cost() and Linear.h; train() adds L2).
+  std::vector<double> gradient(Table *x, const std::vector<double> &h,
+                               const std::vector<double> &y) const {
+    size_t m = h.size();
+    if (!x || m == 0 || m != y.size() || x->rowsize() != m || x->colsize() != n)
+      throw std::invalid_argument("invalid dimensions");
+    std::vector<double> grad(n + 1, 0.0);
+    std::vector<double> err(m);
+    double g0 = 0.0;
+    for (size_t i = 0; i < m; i++) {
+      err[i] = h[i] - y[i];
+      g0 += err[i];
+    }
+    double inv_m = 1.0 / static_cast<double>(m);
+    grad[0] = g0 * inv_m;
+    for (size_t j = 0; j < n; j++) {
+      const auto &col = x->num_col(j);
+      double gj = 0.0;
+      for (size_t i = 0; i < m; i++) gj += err[i] * col[i];
+      grad[j + 1] = gj * inv_m;
+    }
+    return grad;
+  }
+
+  // Fits weights via L-BFGS (two-loop recursion + Armijo backtracking line search).
+  void train(Table *x, const std::vector<double> &y, int max_iter = 100,
+             double tol = 1e-4, size_t m_hist = 10) {
+    if (!x || x->rowsize() == 0 || x->rowsize() != y.size() || x->colsize() != n)
+      throw std::invalid_argument("invalid dimensions");
+    if (max_iter < 0 || tol < 0.0 || m_hist == 0)
+      throw std::invalid_argument("invalid optimizer parameters");
+    check_binary_labels(y);
+
+    size_t d = n + 1;
+    std::vector<double> flat = x->flatten();
+
+    // Fixed ring buffer: index 0 is oldest, count - 1 is newest.
+    std::vector<std::vector<double>> s_hist(m_hist, std::vector<double>(d));
+    std::vector<std::vector<double>> y_hist(m_hist, std::vector<double>(d));
+    std::vector<double> rho_hist(m_hist, 0.0);
+    size_t head = 0, count = 0;
+
+    std::vector<double> g(d), g_try(d), q(d), r(d), dir(d), w_try(d), s(d), yv(d);
+    std::vector<double> alpha(m_hist);
+
+    double f = loss_and_grad(flat, y, w, g);
+    if (!std::isfinite(f))
+      throw std::runtime_error("non-finite loss in train()");
+    constexpr double c1 = 1e-4;
+
+    for (int iter = 0; iter < max_iter; iter++) {
+      if (grad_inf_norm(g) < tol) break;
+
+      // Two-loop recursion approximating dir = -H_k^{-1} * g.
+      q = g;
+      for (size_t i = count; i-- > 0;) {
+        size_t idx = (head + i) % m_hist;
+        alpha[i] = rho_hist[idx] * dot(s_hist[idx], q);
+        for (size_t j = 0; j < d; j++) q[j] -= alpha[i] * y_hist[idx][j];
+      }
+      double gamma = 1.0;
+      if (count > 0) {
+        size_t last = (head + count - 1) % m_hist;
+        double sy_last = dot(s_hist[last], y_hist[last]);
+        double yy_last = dot(y_hist[last], y_hist[last]);
+        if (yy_last > 0.0) gamma = sy_last / yy_last;
+      }
+      for (size_t j = 0; j < d; j++) r[j] = gamma * q[j];
+      for (size_t i = 0; i < count; i++) {
+        size_t idx = (head + i) % m_hist;
+        double beta = rho_hist[idx] * dot(y_hist[idx], r);
+        double coeff = alpha[i] - beta;
+        for (size_t j = 0; j < d; j++) r[j] += s_hist[idx][j] * coeff;
+      }
+      for (size_t j = 0; j < d; j++) dir[j] = -r[j];
+
+      double g_dot_dir = dot(g, dir);
+      if (g_dot_dir >= 0.0) {
+        // Fallback to steepest descent if numerical noise breaks descent.
+        head = 0;
+        count = 0;
+        for (size_t j = 0; j < d; j++) dir[j] = -g[j];
+        g_dot_dir = dot(g, dir);
+      }
+
+      // shortcut: Armijo backtracking instead of strong Wolfe; upgrade if ill-conditioned problems stall.
+      double step = 1.0;
+      double f_try = f;
+      bool accepted = false;
+      bool have_grad = false;
+      while (step > 1e-12) {
+        for (size_t j = 0; j < d; j++) w_try[j] = w[j] + step * dir[j];
+        bool first_try = (step == 1.0);
+        f_try = loss_and_grad(flat, y, w_try, g_try, first_try);
+        if (std::isfinite(f_try) && f_try <= f + c1 * step * g_dot_dir) {
+          accepted = true;
+          have_grad = first_try;
+          break;
+        }
+        step *= 0.5;
+      }
+      if (!accepted) break;
+      if (!have_grad) f_try = loss_and_grad(flat, y, w_try, g_try, true);
+
+      for (size_t j = 0; j < d; j++) {
+        s[j] = w_try[j] - w[j];
+        yv[j] = g_try[j] - g[j];
+      }
+      double sy = dot(s, yv);
+      double ss = dot(s, s);
+      double yy = dot(yv, yv);
+      if (sy > 1e-10 * std::sqrt(ss * yy)) {
+        size_t slot;
+        if (count < m_hist) {
+          slot = (head + count) % m_hist;
+          count++;
+        } else {
+          slot = head;
+          head = (head + 1) % m_hist;
+        }
+        s_hist[slot].swap(s);
+        y_hist[slot].swap(yv);
+        rho_hist[slot] = 1.0 / sy;
+      }
+
+      w.swap(w_try);
+      g.swap(g_try);
+      f = f_try;
+    }
+  }
+};

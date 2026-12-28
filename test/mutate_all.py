@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 
+from mutate_logistic import LOGISTIC_SUITE
 from mutate_table import TABLE_SUITE
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -33,10 +34,10 @@ SUITES = {
              "      if (cur == content_end) {\n        cur = next;\n        continue;\n      }",
              "      if (false) {\n        cur = next;\n        continue;\n      }"),
             ("blank_cell_skip_disabled",
-             "if (first_non_ws == cell_end) {\n            skip_row = true;\n            break;\n          }",
+             "if (first_non_ws == ce) {\n            skip_row = true;\n            break;\n          }",
              "if (false) {\n            skip_row = true;\n            break;\n          }"),
             ("whitespace_cell_skip_disabled",
-             "while (first_non_ws < cell_end &&\n                 (*first_non_ws == ' ' || *first_non_ws == '\\t'))",
+             "while (first_non_ws < ce &&\n                 (*first_non_ws == ' ' || *first_non_ws == '\\t'))",
              "while (false)"),
             ("drop_cols_inverted",
              "std::find(drop_cols.begin(), drop_cols.end(), name) != drop_cols.end()",
@@ -65,9 +66,16 @@ SUITES = {
             ("parse_double_skips_long_fallback",
              "if (digits < 15) {",
              "if (true) {"),
+            ("strip_quotes_disabled",
+             "if (cell_end - p >= 2 && *p == '\"' && *(cell_end - 1) == '\"') {",
+             "if (false) {"),
+            ("invalid_delim_allowed",
+             "if (delim == '\\n' || delim == '\\r' || delim == '\"' || delim == '\\0')\n      throw std::invalid_argument(\"invalid delimiter\");",
+             ""),
         ],
     ),
     "table": TABLE_SUITE,
+    "logistic": LOGISTIC_SUITE,
     "stats": (
         "src/Stats.h",
         "test/test_stats.cpp",

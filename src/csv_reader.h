@@ -72,9 +72,20 @@ private:
     return true;
   }
 
+  // shortcut: strips outer quotes only; embedded delimiters/escaped "" need a quote-aware scanner.
+  static void strip_quotes(const char *&p, const char *&cell_end) {
+    if (cell_end - p >= 2 && *p == '"' && *(cell_end - 1) == '"') {
+      p++;
+      cell_end--;
+    }
+  }
+
 public:
   static Table *read_csv(const std::string &path,
-                         const std::vector<std::string> &drop_cols = {}) {
+                         const std::vector<std::string> &drop_cols = {},
+                         char delim = ',') {
+    if (delim == '\n' || delim == '\r' || delim == '"' || delim == '\0')
+      throw std::invalid_argument("invalid delimiter");
     std::error_code ec;
     if (std::filesystem::is_directory(path, ec))
       throw std::runtime_error("cannot open directory " + path);
@@ -105,9 +116,12 @@ public:
     if (cur < content_end) {
       for (const char *p = cur;;) {
         const char *comma = static_cast<const char *>(
-            std::memchr(p, ',', static_cast<size_t>(content_end - p)));
+            std::memchr(p, delim, static_cast<size_t>(content_end - p)));
         const char *cell_end = comma ? comma : content_end;
-        std::string name(p, static_cast<size_t>(cell_end - p));
+        const char *hp = p;
+        const char *he = cell_end;
+        strip_quotes(hp, he);
+        std::string name(hp, static_cast<size_t>(he - hp));
         bool drop =
             std::find(drop_cols.begin(), drop_cols.end(), name) != drop_cols.end();
         skip.push_back(drop);
@@ -157,21 +171,24 @@ public:
       bool skip_row = false;
       for (const char *p = cur;;) {
         const char *comma = static_cast<const char *>(
-            std::memchr(p, ',', static_cast<size_t>(content_end - p)));
+            std::memchr(p, delim, static_cast<size_t>(content_end - p)));
         const char *cell_end = comma ? comma : content_end;
         if (!(col < skip.size() && skip[col])) {
+          const char *cp = p;
+          const char *ce = cell_end;
+          strip_quotes(cp, ce);
           // shortcut: skips rows with blank cells; impute mean/median later to keep them.
-          const char *first_non_ws = p;
-          while (first_non_ws < cell_end &&
+          const char *first_non_ws = cp;
+          while (first_non_ws < ce &&
                  (*first_non_ws == ' ' || *first_non_ws == '\t'))
             first_non_ws++;
-          if (first_non_ws == cell_end) {
+          if (first_non_ws == ce) {
             skip_row = true;
             break;
           }
           double val = 0.0;
-          bool ok = parse_double(p, cell_end, val);
-          row_buf.push_back({ok, val, p, static_cast<size_t>(cell_end - p)});
+          bool ok = parse_double(cp, ce, val);
+          row_buf.push_back({ok, val, cp, static_cast<size_t>(ce - cp)});
         }
         col++;
         if (!comma) break;
