@@ -1,4 +1,6 @@
+#include "../src/Classification.h"
 #include "../src/Linear.h"
+#include "../src/Logistic.h"
 #include "../src/Stats.h"
 #include "../src/Table.h"
 #include "../src/csv_reader.h"
@@ -117,4 +119,45 @@ int main(int argc, char **argv) {
             << "test_rmse=" << test_rmse << "\n"
             << "lapack_train_rmse=" << lapack_train_rmse << "\n"
             << "lapack_test_rmse=" << lapack_test_rmse << "\n";
+
+  // Logistic Regression benchmark on datasets/bank.csv (matching runfiles/logistic.cpp).
+  std::unique_ptr<Table> bank(CSVReader::read_csv(
+      "datasets/bank.csv",
+      {"day_of_week", "emp.var.rate", "cons.price.idx", "cons.conf.idx",
+       "euribor3m", "nr.employed"},
+      ';'));
+  bank->label_encode({}, {"loan", "housing", "default", "y"});
+  bank->one_hot_encode({}, {"job", "marital", "education", "contact", "month", "poutcome"});
+  Table b_tr, b_te;
+  bank->test_train_split(&b_tr, &b_te, split_ratio);
+  auto by_tr = b_tr.split(static_cast<int>(b_tr.colsize()) - 1);
+  auto by_te = b_te.split(static_cast<int>(b_te.colsize()) - 1);
+  if (!dump_dir.empty()) {
+    dump_split(dump_dir + "/bank_train.csv", b_tr, by_tr);
+    dump_split(dump_dir + "/bank_test.csv", b_te, by_te);
+  }
+  auto b_scaler = b_tr.scale();
+  b_te.apply_scale(b_scaler);
+
+  Logistic log_m(&b_tr, by_tr, 1.0);
+  double log_train_ms = median_ms(
+      runs, [&] { log_m = Logistic(&b_tr, by_tr, 1.0); },
+      [&] { log_m.train(&b_tr, by_tr, 100, 1e-4); });
+  double log_pred_ms = median_ms(
+      runs, [] {},
+      [&] {
+        auto p = log_m.predict(&b_te);
+        keep = p[0];
+      });
+  auto log_proba = log_m.predict_proba(&b_te);
+  auto log_pred = log_m.predict(&b_te);
+  double log_loss_val = log_m.cost(log_proba, by_te);
+  auto log_scores = Classification(by_te, log_pred).scores();
+  std::cout << "log_train_ms=" << log_train_ms << "\n"
+            << "log_pred_ms=" << log_pred_ms << "\n"
+            << "log_loss=" << log_loss_val << "\n"
+            << "log_acc=" << log_scores[0] << "\n"
+            << "log_prec=" << log_scores[1] << "\n"
+            << "log_rec=" << log_scores[2] << "\n"
+            << "log_f1=" << log_scores[3] << "\n";
 }

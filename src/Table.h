@@ -232,7 +232,7 @@ public:
     print_rows(n < m ? m - n : 0, m);
   }
 
-  std::vector<double> flatten() const {
+  std::vector<double> flatten_row_major() const {
     size_t m = rowsize(), n = colsize();
     std::vector<double> ans(m * n);
     for (size_t j = 0; j < n; j++) {

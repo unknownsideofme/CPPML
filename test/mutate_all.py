@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 
+from mutate_classification import CLASSIFICATION_SUITE
 from mutate_logistic import LOGISTIC_SUITE
 from mutate_table import TABLE_SUITE
 
@@ -79,6 +80,7 @@ SUITES = {
     ),
     "table": TABLE_SUITE,
     "logistic": LOGISTIC_SUITE,
+    "classification": CLASSIFICATION_SUITE,
     "stats": (
         "src/Stats.h",
         "test/test_stats.cpp",

@@ -6,6 +6,19 @@
 #include <string>
 #include <vector>
 
+#ifdef USE_BLAS
+#ifdef __APPLE__
+#ifndef ACCELERATE_NEW_LAPACK
+#define ACCELERATE_NEW_LAPACK
+#endif
+#include <Accelerate/Accelerate.h>
+#elif defined(USE_MKL)
+#include <mkl_cblas.h>
+#else
+#include <cblas.h>
+#endif
+#endif
+
 class Logistic {
 private:
   size_t n;
@@ -26,23 +39,60 @@ private:
   }
 
   // Summed log-loss + (lambda/2)*||w[1..n]||^2 so lambda = 1/C matches sklearn.
-  double loss_and_grad(const std::vector<double> &flat, const std::vector<double> &y,
+  // Column-major 3-step pass: z = X*w, vectorized exp/log1p over z, grad = X^T*err.
+  double loss_and_grad(const std::vector<const double *> &col_ptrs,
+                       const std::vector<double> &col_major,
+                       const std::vector<double> &y,
                        const std::vector<double> &weights,
+                       std::vector<double> &z, std::vector<double> &err,
                        std::vector<double> &grad, bool need_grad = true) const {
     size_t m = y.size();
-    if (need_grad) std::fill(grad.begin(), grad.end(), 0.0);
+    std::fill(z.begin(), z.end(), weights[0]);
+#ifdef USE_BLAS
+    (void)col_ptrs;
+    if (n > 0) {
+      cblas_dgemv(CblasColMajor, CblasNoTrans, static_cast<int>(m),
+                  static_cast<int>(n), 1.0, col_major.data(),
+                  static_cast<int>(m), weights.data() + 1, 1, 1.0, z.data(), 1);
+    }
+#else
+    (void)col_major;
+    for (size_t j = 0; j < n; j++) {
+      const double *col = col_ptrs[j];
+      double wj = weights[j + 1];
+      for (size_t i = 0; i < m; i++) z[i] += wj * col[i];
+    }
+#endif
     double total = 0.0;
-    for (size_t row = 0; row < m; row++) {
-      const double *xr = &flat[row * n];
-      double z = weights[0];
-      for (size_t j = 0; j < n; j++) z += weights[j + 1] * xr[j];
-      // Overflow-safe log(1 + exp(z)) - y*z (no clamping needed).
-      total += std::log1p(std::exp(-std::fabs(z))) + (z > 0.0 ? z : 0.0) - y[row] * z;
+    double g0 = 0.0;
+    for (size_t i = 0; i < m; i++) {
+      double zi = z[i];
+      // Single exp() shared by overflow-safe log(1 + exp(z)) - y*z and sigmoid(z).
+      double e = std::exp(-std::fabs(zi));
+      total += std::log1p(e) + (zi > 0.0 ? zi : 0.0) - y[i] * zi;
       if (need_grad) {
-        double err = sigmoid(z) - y[row];
-        grad[0] += err;
-        for (size_t j = 0; j < n; j++) grad[j + 1] += err * xr[j];
+        double sig = (zi >= 0.0) ? (1.0 / (1.0 + e)) : (e / (1.0 + e));
+        double ei = sig - y[i];
+        err[i] = ei;
+        g0 += ei;
       }
+    }
+    if (need_grad) {
+      grad[0] = g0;
+#ifdef USE_BLAS
+      if (n > 0) {
+        cblas_dgemv(CblasColMajor, CblasTrans, static_cast<int>(m),
+                    static_cast<int>(n), 1.0, col_major.data(),
+                    static_cast<int>(m), err.data(), 1, 0.0, grad.data() + 1, 1);
+      }
+#else
+      for (size_t j = 0; j < n; j++) {
+        const double *col = col_ptrs[j];
+        double gj = 0.0;
+        for (size_t i = 0; i < m; i++) gj += err[i] * col[i];
+        grad[j + 1] = gj;
+      }
+#endif
     }
     if (lambda > 0.0) {
       double reg = 0.0;
@@ -145,7 +195,7 @@ public:
     return grad;
   }
 
-  // Fits weights via L-BFGS (two-loop recursion + Armijo backtracking line search).
+  // Fits weights via L-BFGS (two-loop recursion + strong Wolfe line search).
   void train(Table *x, const std::vector<double> &y, int max_iter = 100,
              double tol = 1e-4, size_t m_hist = 10) {
     if (!x || x->rowsize() == 0 || x->rowsize() != y.size() || x->colsize() != n)
@@ -154,8 +204,15 @@ public:
       throw std::invalid_argument("invalid optimizer parameters");
     check_binary_labels(y);
 
+    size_t m = x->rowsize();
     size_t d = n + 1;
-    std::vector<double> flat = x->flatten();
+    std::vector<const double *> col_ptrs(n);
+    for (size_t j = 0; j < n; j++) col_ptrs[j] = x->num_col(j).data();
+    std::vector<double> col_major;
+#ifdef USE_BLAS
+    col_major = x->flatten_col_major(); // pure memcpy per column, zero transpose
+#endif
+    std::vector<double> z(m), err(m);
 
     // Fixed ring buffer: index 0 is oldest, count - 1 is newest.
     std::vector<std::vector<double>> s_hist(m_hist, std::vector<double>(d));
@@ -166,13 +223,21 @@ public:
     std::vector<double> g(d), g_try(d), q(d), r(d), dir(d), w_try(d), s(d), yv(d);
     std::vector<double> alpha(m_hist);
 
-    double f = loss_and_grad(flat, y, w, g);
+    double f = loss_and_grad(col_ptrs, col_major, y, w, z, err, g);
     if (!std::isfinite(f))
       throw std::runtime_error("non-finite loss in train()");
     constexpr double c1 = 1e-4;
+    constexpr double c2 = 0.9;
+    double inv_m = 1.0 / static_cast<double>(m);
+
+    auto eval_step = [&](double a, std::vector<double> &w_out, std::vector<double> &g_out) {
+      for (size_t j = 0; j < d; j++) w_out[j] = w[j] + a * dir[j];
+      return loss_and_grad(col_ptrs, col_major, y, w_out, z, err, g_out, true);
+    };
 
     for (int iter = 0; iter < max_iter; iter++) {
-      if (grad_inf_norm(g) < tol) break;
+      // Check mean gradient norm to match sklearn's tol scaling.
+      if (grad_inf_norm(g) * inv_m < tol) break;
 
       // Two-loop recursion approximating dir = -H_k^{-1} * g.
       q = g;
@@ -206,24 +271,57 @@ public:
         g_dot_dir = dot(g, dir);
       }
 
-      // shortcut: Armijo backtracking instead of strong Wolfe; upgrade if ill-conditioned problems stall.
-      double step = 1.0;
-      double f_try = f;
+      // Strong Wolfe line search (Nocedal & Wright Alg. 3.5 + 3.6 with bisection zoom).
+      auto zoom = [&](double a_lo, double f_lo, double a_hi, double &f_out) {
+        for (int zi = 0; zi < 20; zi++) {
+          double a = 0.5 * (a_lo + a_hi);
+          double f_a = eval_step(a, w_try, g_try);
+          if (!std::isfinite(f_a) || f_a > f + c1 * a * g_dot_dir || f_a >= f_lo) {
+            a_hi = a;
+          } else {
+            double dphi_a = dot(g_try, dir);
+            if (std::fabs(dphi_a) <= -c2 * g_dot_dir) {
+              f_out = f_a;
+              return true;
+            }
+            if (dphi_a * (a_hi - a_lo) >= 0.0) a_hi = a_lo;
+            a_lo = a;
+            f_lo = f_a;
+          }
+          if (std::fabs(a_hi - a_lo) <= 1e-14 * std::max(1.0, a_lo)) break;
+        }
+        if (f_lo < f) {
+          f_out = eval_step(a_lo, w_try, g_try);
+          return std::isfinite(f_out) && f_out < f;
+        }
+        return false;
+      };
+
+      double a_prev = 0.0, f_prev = f, a_curr = 1.0, f_try = f;
+      constexpr double a_max = 64.0;
       bool accepted = false;
-      bool have_grad = false;
-      while (step > 1e-12) {
-        for (size_t j = 0; j < d; j++) w_try[j] = w[j] + step * dir[j];
-        bool first_try = (step == 1.0);
-        f_try = loss_and_grad(flat, y, w_try, g_try, first_try);
-        if (std::isfinite(f_try) && f_try <= f + c1 * step * g_dot_dir) {
-          accepted = true;
-          have_grad = first_try;
+      for (int ls = 0; ls < 20; ls++) {
+        f_try = eval_step(a_curr, w_try, g_try);
+        if (!std::isfinite(f_try) || f_try > f + c1 * a_curr * g_dot_dir ||
+            (ls > 0 && f_try >= f_prev)) {
+          accepted = zoom(a_prev, f_prev, a_curr, f_try);
           break;
         }
-        step *= 0.5;
+        double dphi = dot(g_try, dir);
+        if (std::fabs(dphi) <= -c2 * g_dot_dir) {
+          accepted = true;
+          break;
+        }
+        if (dphi >= 0.0) {
+          accepted = zoom(a_curr, f_try, a_prev, f_try);
+          break;
+        }
+        if (a_curr >= a_max) break;
+        a_prev = a_curr;
+        f_prev = f_try;
+        a_curr = std::min(a_curr * 2.0, a_max);
       }
       if (!accepted) break;
-      if (!have_grad) f_try = loss_and_grad(flat, y, w_try, g_try, true);
 
       for (size_t j = 0; j < d; j++) {
         s[j] = w_try[j] - w[j];

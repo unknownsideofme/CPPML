@@ -109,11 +109,11 @@ static void test_split_and_scaling() {
   // Flatten helpers (row-major and col-major), including non-numeric throw.
   Table f;
   f.cols = {std::vector<double>{1.0, 3.0}, std::vector<double>{2.0, 4.0}};
-  CHECK((f.flatten() == std::vector<double>{1.0, 2.0, 3.0, 4.0}));
+  CHECK((f.flatten_row_major() == std::vector<double>{1.0, 2.0, 3.0, 4.0}));
   CHECK((f.flatten_col_major() == std::vector<double>{1.0, 3.0, 2.0, 4.0}));
   Table f_str;
   f_str.cols = {std::vector<std::string>{"a", "b"}};
-  CHECK(throws<std::runtime_error>([&] { (void)f_str.flatten(); }));
+  CHECK(throws<std::runtime_error>([&] { (void)f_str.flatten_row_major(); }));
   CHECK(throws<std::runtime_error>([&] { (void)f_str.flatten_col_major(); }));
 
   // Empty table scaling is a safe no-op.

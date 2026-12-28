@@ -1,0 +1,54 @@
+name: Logistic Tests
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "src/Logistic.h"
+      - "src/Table.h"
+      - "src/Stats.h"
+      - "src/csv_reader.h"
+      - "test/test_logistic.cpp"
+      - "test/test_helpers.h"
+      - "test/mutate_logistic.py"
+      - "test/mutate_all.py"
+      - ".github/workflows/logistic.yml"
+  pull_request:
+    paths:
+      - "src/Logistic.h"
+      - "src/Table.h"
+      - "src/Stats.h"
+      - "src/csv_reader.h"
+      - "test/test_logistic.cpp"
+      - "test/test_helpers.h"
+      - "test/mutate_logistic.py"
+      - "test/mutate_all.py"
+      - ".github/workflows/logistic.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test-logistic:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository (SHA-256)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git init --object-format=sha256
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          AUTH=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
+          git -c http.extraheader="AUTHORIZATION: basic ${AUTH}" fetch --depth=1 origin "${GITHUB_REF}"
+          git checkout --force FETCH_HEAD
+      - name: Run unit tests (ASan + UBSan)
+        run: |
+          g++ -std=c++17 -Wall -Wextra -g -fsanitize=address,undefined test/test_logistic.cpp -o /tmp/test_logistic
+          /tmp/test_logistic
+      - name: Run unit tests (-O3 -DNDEBUG)
+        run: |
+          g++ -std=c++17 -Wall -Wextra -O3 -DNDEBUG test/test_logistic.cpp -o /tmp/test_logistic_rel
+          /tmp/test_logistic_rel
+      - name: Run mutation tests
+        run: python3 test/mutate_logistic.py

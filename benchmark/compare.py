@@ -39,8 +39,8 @@ def rmse(pred, true):
 
 def lapack_flags():
     if sys.platform == "darwin":
-        return ["-DACCELERATE_NEW_LAPACK", "-framework", "Accelerate"]
-    return ["-llapacke", "-llapack", "-lblas"]
+        return ["-DUSE_BLAS", "-DACCELERATE_NEW_LAPACK", "-framework", "Accelerate"]
+    return ["-DUSE_BLAS", "-llapacke", "-llapack", "-lblas"]
 
 def run_cpp(dump_dir):
     with tempfile.TemporaryDirectory(prefix="cppml_bench_") as td:
@@ -182,9 +182,11 @@ def main():
 
     with tempfile.TemporaryDirectory(prefix="cppml_split_") as split_dir:
         cpp = run_cpp(split_dir)
-        # Shared exact train/test split dumped by C++ so all RMSE numbers are apples-to-apples.
+        # Shared exact train/test splits dumped by C++ so all metrics are apples-to-apples.
         shared_tr = np.loadtxt(pathlib.Path(split_dir) / "train.csv", delimiter=",")
         shared_te = np.loadtxt(pathlib.Path(split_dir) / "test.csv", delimiter=",")
+        bank_tr = np.loadtxt(pathlib.Path(split_dir) / "bank_train.csv", delimiter=",")
+        bank_te = np.loadtxt(pathlib.Path(split_dir) / "bank_test.csv", delimiter=",")
 
     data_box = [None]
     py_read_ms = median_ms(lambda: data_box.__setitem__(0, load_csv_stdlib(CSV_PATH)))
@@ -268,6 +270,46 @@ def main():
     base_te = cpp["test_rmse"]
     for name, tr_r, te_r in rmse_rows:
         print(f"{name:<26} {tr_r:12.2f}  {te_r:12.2f}  {te_r - base_te:+12.2f}")
+
+    # Logistic Regression benchmark (datasets/bank.csv, shared split, C=1.0 / lambda=1.0).
+    bX_tr, by_tr, bX_te, by_te = scale_pair(bank_tr, bank_te)
+    print(f"\nLogistic Regression — bank.csv ({bX_tr.shape[0]} train / {bX_te.shape[0]} test, "
+          f"{bX_tr.shape[1]} features, C=1.0, lbfgs, tol=1e-4):")
+    print(f"{'Stage':<16} {'Implementation':<26} {'Time':>12}  {'vs C++':>8}  Notes")
+    print("-" * 92)
+    print_row("train", "C++ Logistic (L-BFGS)", cpp["log_train_ms"], cpp["log_train_ms"], "max_iter=100")
+    sk_log_metrics = None
+    if opt["has_sklearn"]:
+        from sklearn.linear_model import LogisticRegression
+        from sklearn.metrics import accuracy_score, f1_score, log_loss, precision_score, recall_score
+        lbox = [None]
+        sk_ltr_ms = median_ms(lambda: lbox.__setitem__(
+            0, LogisticRegression(C=1.0, solver="lbfgs", tol=1e-4, max_iter=100).fit(bX_tr, by_tr)))
+        sk_log = lbox[0]
+        print_row("train", "sklearn LogisticReg", sk_ltr_ms, cpp["log_train_ms"], "max_iter=100")
+        print()
+        print_row("predict (test)", "C++ Logistic::predict", cpp["log_pred_ms"], cpp["log_pred_ms"])
+        print_row("predict (test)", "sklearn predict", median_ms(lambda: sk_log.predict(bX_te)), cpp["log_pred_ms"])
+        sk_pred = sk_log.predict(bX_te)
+        sk_proba = sk_log.predict_proba(bX_te)
+        sk_log_metrics = (
+            accuracy_score(by_te, sk_pred),
+            precision_score(by_te, sk_pred, zero_division=0),
+            recall_score(by_te, sk_pred, zero_division=0),
+            f1_score(by_te, sk_pred, zero_division=0),
+            log_loss(by_te, sk_proba),
+        )
+    else:
+        print()
+        print_row("predict (test)", "C++ Logistic::predict", cpp["log_pred_ms"], cpp["log_pred_ms"])
+
+    print(f"\n{'Model':<26} {'Accuracy':>9}  {'Precision':>9}  {'Recall':>9}  {'F1':>9}  {'LogLoss':>9}")
+    print("-" * 78)
+    print(f"{'C++ Logistic (L-BFGS)':<26} {cpp['log_acc']:9.4f}  {cpp['log_prec']:9.4f}  "
+          f"{cpp['log_rec']:9.4f}  {cpp['log_f1']:9.4f}  {cpp['log_loss']:9.4f}")
+    if sk_log_metrics is not None:
+        acc, prec, rec, f1, ll = sk_log_metrics
+        print(f"{'sklearn LogisticReg':<26} {acc:9.4f}  {prec:9.4f}  {rec:9.4f}  {f1:9.4f}  {ll:9.4f}")
 
     missing = []
     if "pd_read_ms" not in opt:

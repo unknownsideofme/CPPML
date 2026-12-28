@@ -47,6 +47,23 @@ static void test_cost_gradient_and_validation() {
   CHECK(approx(g[1], -3.0 / 3.0));
   CHECK(approx(g[2], 0.75 / 3.0));
 
+  // Finite-difference check on gradient() at non-uniform probabilities.
+  std::vector<double> z{0.4, -0.8, 1.2};
+  std::vector<double> h_nz(z.size());
+  for (size_t i = 0; i < z.size(); i++) h_nz[i] = Logistic::sigmoid(z[i]);
+  auto g_nz = m.gradient(&x, h_nz, y);
+  constexpr double eps = 1e-6;
+  for (size_t j = 0; j < 3; j++) {
+    std::vector<double> hp(3), hm(3);
+    for (size_t i = 0; i < 3; i++) {
+      double xij = (j == 0) ? 1.0 : x.num(i, j - 1);
+      hp[i] = Logistic::sigmoid(z[i] + eps * xij);
+      hm[i] = Logistic::sigmoid(z[i] - eps * xij);
+    }
+    double fd = (m.cost(hp, y) - m.cost(hm, y)) / (2.0 * eps);
+    CHECK(approx(g_nz[j], fd, 1e-7));
+  }
+
   // Negative cases.
   CHECK(throws<std::invalid_argument>([&] { Logistic bad(nullptr, y); }));
   CHECK(throws<std::invalid_argument>([&] { Logistic bad(&x, {0.0, 1.0}); }));

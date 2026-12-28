@@ -16,7 +16,7 @@ endif
 LAPACKE_PREFIX = $(shell brew --prefix lapack 2>/dev/null)
 LAPACKE_FLAGS  = $(if $(LAPACKE_PREFIX),-I$(LAPACKE_PREFIX)/include -L$(LAPACKE_PREFIX)/lib,) -llapacke -llapack -lblas
 
-TESTS := test_csv_reader test_table test_stats test_linear test_logistic
+TESTS := test_csv_reader test_table test_stats test_linear test_logistic test_classification
 
 .PHONY: all test mutate bench clean
 
