@@ -4,12 +4,15 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdlib>
+#include <functional>
 #include <iostream>
 #include <stdexcept>
 #include <string>
+#include <unordered_map>
 #include <utility>
 #include <variant>
 #include <vector>
+#include <map> 
 
 using Column = std::variant<std::vector<double>, std::vector<std::string>>;
 
@@ -239,9 +242,107 @@ public:
     }
     return ans;
   }
-  // void one_hot_encode( Table* data , std::vector<size_t> cols){
-  //   set<T> s1 ; 
-  // }
+  // Replaces each column in target_cols with K binary (0.0/1.0) one-hot columns (works for double or std::string).
+  // Uses std::visit + unordered_map (one lookup per row) for O(m) average time per column.
+  void one_hot_encode(std::vector<size_t> target_cols) {
+    if (target_cols.empty()) return;
+    std::sort(target_cols.begin(), target_cols.end(), std::greater<size_t>());
+    target_cols.erase(std::unique(target_cols.begin(), target_cols.end()),
+                      target_cols.end());
+    for (size_t c : target_cols) {
+      if (c >= cols.size())
+        throw std::out_of_range("column out of bounds: c=" + std::to_string(c));
+    }
+    size_t m = rowsize();
+    if (m == 0) return;
+
+    for (size_t c : target_cols) {
+      std::vector<Column> enc_cols;
+      std::visit(
+          [&](const auto &src) {
+            using T = typename std::decay_t<decltype(src)>::value_type;
+            std::unordered_map<T, size_t> id;
+            std::vector<size_t> codes(m);
+            for (size_t r = 0; r < m; r++) {
+              auto [it, _] = id.try_emplace(src[r], id.size());
+              codes[r] = it->second;
+            }
+            size_t k = id.size();
+            std::vector<std::vector<double>> enc(k, std::vector<double>(m, 0.0));
+            for (size_t r = 0; r < m; r++) enc[codes[r]][r] = 1.0;
+            enc_cols.reserve(k);
+            for (auto &ec : enc) enc_cols.emplace_back(std::move(ec));
+          },
+          cols[c]);
+      auto pos = cols.erase(cols.begin() + static_cast<ptrdiff_t>(c));
+      cols.insert(pos, std::make_move_iterator(enc_cols.begin()),
+                  std::make_move_iterator(enc_cols.end()));
+    }
+  }
+
+  // Replaces each column in place with a single numeric column of integer IDs (0, 1, 2, ...).
+  // Note: imposes an arbitrary ordering; prefer one_hot_encode() for linear regression.
+  void label_encode(const std::vector<size_t> &target_cols) {
+    for (size_t c : target_cols) {
+      if (c >= cols.size())
+        throw std::out_of_range("column out of bounds: c=" + std::to_string(c));
+    }
+    size_t m = rowsize();
+    if (m == 0) return;
+
+    for (size_t c : target_cols) {
+      std::vector<double> encoded(m);
+      std::visit(
+          [&](const auto &src) {
+            using T = typename std::decay_t<decltype(src)>::value_type;
+            std::unordered_map<T, double> id;
+            for (size_t r = 0; r < m; r++) {
+              auto [it, _] = id.try_emplace(src[r], static_cast<double>(id.size()));
+              encoded[r] = it->second;
+            }
+          },
+          cols[c]);
+      cols[c] = std::move(encoded);
+    }
+  }
+
+  void drop_cols(std::vector<size_t> target_cols) {
+    if (target_cols.empty()) return;
+    std::sort(target_cols.begin(), target_cols.end(), std::greater<size_t>());
+    target_cols.erase(std::unique(target_cols.begin(), target_cols.end()),
+                      target_cols.end());
+    for (size_t c : target_cols) {
+      if (c >= cols.size())
+        throw std::out_of_range("column out of bounds: c=" + std::to_string(c));
+    }
+    for (size_t c : target_cols)
+      cols.erase(cols.begin() + static_cast<ptrdiff_t>(c));
+  }
+
+  void drop_rows(const std::vector<size_t> &target_rows) {
+    if (target_rows.empty()) return;
+    size_t m = rowsize();
+    std::vector<bool> drop(m, false);
+    for (size_t r : target_rows) {
+      if (r >= m)
+        throw std::out_of_range("row out of bounds: r=" + std::to_string(r));
+      drop[r] = true;
+    }
+    for (auto &col : cols) {
+      std::visit(
+          [&](auto &v) {
+            size_t w = 0;
+            for (size_t r = 0; r < m; r++) {
+              if (!drop[r]) {
+                if (w != r) v[w] = std::move(v[r]);
+                w++;
+              }
+            }
+            v.resize(w);
+          },
+          col);
+    }
+  }
 
 private:
   void print_rows(size_t start, size_t end) const {

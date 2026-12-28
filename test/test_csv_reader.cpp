@@ -77,6 +77,18 @@ static void test_edge_cases() {
   TempCsv only_blanks("blanks.csv", "a,b\n\n\r\n1,\n,2\n1,   \n\t,2\n");
   CHECK(std::unique_ptr<Table>(CSVReader::read_csv(only_blanks.str()))->isEmpty());
 
+  // Mid-column numeric -> string promotion + parse_double sign/whitespace/>15-digit fallback.
+  TempCsv promote("promote.csv",
+                  "mixed,num\n1,+42\n2, 0.1234567890123456\ntext,12345678901234567890\n");
+  std::unique_ptr<Table> tp(CSVReader::read_csv(promote.str()));
+  CHECK(tp->rowsize() == 3 && !tp->is_numeric(0) && tp->is_numeric(1));
+  CHECK(tp->str_col(0)[0].rfind("1", 0) == 0);
+  CHECK(tp->str_col(0)[1].rfind("2", 0) == 0);
+  CHECK(tp->str_col(0)[2] == "text");
+  CHECK(tp->num(0, 1) == 42.0);
+  CHECK(approx(tp->num(1, 1), 0.1234567890123456, 1e-12));
+  CHECK(approx(tp->num(2, 1), 12345678901234567890.0, 1e6));
+
   std::cout << "[PASS] test_edge_cases\n";
 }
 

@@ -19,10 +19,17 @@ static void test_dimensions_and_num() {
   CHECK(t.is_numeric(0) && !t.is_numeric(1));
   CHECK(t.num(0, 0) == 1.5 && t.num(1, 0) == -2.0);
   CHECK(t.str_col(1)[0] == "NEAR BAY" && t.str_col(1)[1] == "INLAND");
+  const Table &ct = t;
+  CHECK(ct.num_col(0)[0] == 1.5 && ct.num_col(0)[1] == -2.0);
+  CHECK(throws<std::runtime_error>([&] { (void)ct.num_col(1); }, "c=1"));
+  CHECK(throws<std::out_of_range>([&] { (void)ct.num_col(2); }));
   CHECK(throws<std::runtime_error>([&] { (void)t.num(0, 1); }, "r=0, c=1"));
   CHECK(throws<std::runtime_error>([&] { (void)t.num(1, 1); }, "r=1, c=1"));
+  CHECK(throws<std::out_of_range>([&] { (void)t.num(0, 2); }));
   CHECK(throws<std::runtime_error>([&] { (void)t.num_col(1); }, "c=1"));
   CHECK(throws<std::out_of_range>([&] { (void)t.num_col(2); }));
+  CHECK(throws<std::runtime_error>([&] { (void)t.str_col(0); }, "c=0"));
+  CHECK(throws<std::out_of_range>([&] { (void)t.str_col(2); }));
   std::cout << "[PASS] test_dimensions_and_num\n";
 }
 
@@ -200,11 +207,139 @@ static void test_head_tail() {
   std::cout << "[PASS] test_head_tail\n";
 }
 
+static void test_one_hot_encode() {
+  // String column replaced in place between numeric columns.
+  Table t;
+  t.cols = {std::vector<double>{1.0, 2.0, 3.0, 4.0},
+            std::vector<std::string>{"a", "b", "a", "c"},
+            std::vector<double>{10.0, 20.0, 30.0, 40.0}};
+  t.one_hot_encode({});
+  CHECK(t.colsize() == 3 && !t.is_numeric(1));
+
+  t.one_hot_encode({1});
+  CHECK(t.colsize() == 5 && t.rowsize() == 4);
+  CHECK((t.num_col(0) == std::vector<double>{1.0, 2.0, 3.0, 4.0}));
+  CHECK((t.num_col(4) == std::vector<double>{10.0, 20.0, 30.0, 40.0}));
+  for (size_t r = 0; r < 4; r++) {
+    double row_sum = t.num(r, 1) + t.num(r, 2) + t.num(r, 3);
+    CHECK(row_sum == 1.0);
+  }
+  CHECK((t.num_col(1) == std::vector<double>{1.0, 0.0, 1.0, 0.0}));
+  CHECK((t.num_col(2) == std::vector<double>{0.0, 1.0, 0.0, 0.0}));
+  CHECK((t.num_col(3) == std::vector<double>{0.0, 0.0, 0.0, 1.0}));
+
+  // Multiple unsorted + duplicate targets (including numeric column).
+  Table m;
+  m.cols = {std::vector<double>{10.0, 20.0, 10.0},
+            std::vector<double>{99.0, 88.0, 77.0},
+            std::vector<std::string>{"x", "x", "y"}};
+  m.one_hot_encode({2, 2, 0});
+  CHECK(m.colsize() == 5);
+  CHECK((m.num_col(0) == std::vector<double>{1.0, 0.0, 1.0}));
+  CHECK((m.num_col(1) == std::vector<double>{0.0, 1.0, 0.0}));
+  CHECK((m.num_col(2) == std::vector<double>{99.0, 88.0, 77.0}));
+  CHECK((m.num_col(3) == std::vector<double>{1.0, 1.0, 0.0}));
+  CHECK((m.num_col(4) == std::vector<double>{0.0, 0.0, 1.0}));
+
+  // OOB throws without mutating.
+  Table guard;
+  guard.cols = {std::vector<std::string>{"a", "b"}};
+  CHECK(throws<std::out_of_range>([&] { guard.one_hot_encode({0, 2}); }));
+  CHECK(guard.colsize() == 1 && !guard.is_numeric(0));
+
+  // Zero-row typed table is a no-op for in-bounds and throws for OOB.
+  Table zrows;
+  zrows.cols = {std::vector<std::string>{}};
+  zrows.one_hot_encode({0});
+  CHECK(zrows.colsize() == 1 && zrows.rowsize() == 0);
+  CHECK(throws<std::out_of_range>([&] { zrows.one_hot_encode({1}); }));
+  std::cout << "[PASS] test_one_hot_encode\n";
+}
+
+static void test_label_encode() {
+  Table t;
+  t.cols = {std::vector<double>{10.0, 20.0, 10.0, 30.0},
+            std::vector<std::string>{"a", "b", "a", "c"},
+            std::vector<double>{5.0, 6.0, 7.0, 8.0}};
+  t.label_encode({});
+  CHECK(!t.is_numeric(1));
+
+  t.label_encode({1, 0, 1});
+  CHECK(t.colsize() == 3 && t.is_numeric(0) && t.is_numeric(1));
+  CHECK((t.num_col(0) == std::vector<double>{0.0, 1.0, 0.0, 2.0}));
+  CHECK((t.num_col(1) == std::vector<double>{0.0, 1.0, 0.0, 2.0}));
+  CHECK((t.num_col(2) == std::vector<double>{5.0, 6.0, 7.0, 8.0}));
+
+  // OOB throws without mutating earlier valid indices.
+  Table guard;
+  guard.cols = {std::vector<std::string>{"a", "b"}};
+  CHECK(throws<std::out_of_range>([&] { guard.label_encode({0, 2}); }));
+  CHECK(!guard.is_numeric(0));
+
+  // Zero-row typed table is a no-op for in-bounds and throws for OOB.
+  Table zrows;
+  zrows.cols = {std::vector<std::string>{}};
+  zrows.label_encode({0});
+  CHECK(zrows.colsize() == 1 && zrows.rowsize() == 0 && !zrows.is_numeric(0));
+  CHECK(throws<std::out_of_range>([&] { zrows.label_encode({1}); }));
+  std::cout << "[PASS] test_label_encode\n";
+}
+
+static void test_drop_cols_and_rows() {
+  auto make_sample = [] {
+    Table t;
+    t.cols = {std::vector<double>{1.0, 2.0, 3.0, 4.0},
+              std::vector<std::string>{"alpha", "beta", "gamma", "delta"},
+              std::vector<double>{10.0, 20.0, 30.0, 40.0}};
+    return t;
+  };
+
+  // drop_cols
+  Table c = make_sample();
+  c.drop_cols({});
+  CHECK(c.colsize() == 3 && c.rowsize() == 4);
+  c.drop_cols({2, 2, 0});
+  CHECK(c.colsize() == 1 && !c.is_numeric(0));
+  CHECK((c.str_col(0) == std::vector<std::string>{"alpha", "beta", "gamma", "delta"}));
+  c.drop_cols({0});
+  CHECK(c.colsize() == 0 && c.rowsize() == 0 && c.isEmpty());
+
+  Table cguard = make_sample();
+  CHECK(throws<std::out_of_range>([&] { cguard.drop_cols({0, 3}); }));
+  CHECK(cguard.colsize() == 3 && cguard.rowsize() == 4);
+  Table empty;
+  empty.drop_cols({});
+  CHECK(throws<std::out_of_range>([&] { empty.drop_cols({0}); }));
+
+  // drop_rows
+  Table r = make_sample();
+  r.drop_rows({});
+  CHECK(r.colsize() == 3 && r.rowsize() == 4);
+  r.drop_rows({3, 1, 3});
+  CHECK(r.rowsize() == 2);
+  CHECK((r.num_col(0) == std::vector<double>{1.0, 3.0}));
+  CHECK((r.str_col(1) == std::vector<std::string>{"alpha", "gamma"}));
+  CHECK((r.num_col(2) == std::vector<double>{10.0, 30.0}));
+  r.drop_rows({0, 1});
+  CHECK(r.colsize() == 3 && r.rowsize() == 0);
+  CHECK(r.is_numeric(0) && !r.is_numeric(1) && r.is_numeric(2));
+
+  Table rguard = make_sample();
+  CHECK(throws<std::out_of_range>([&] { rguard.drop_rows({0, 4}); }));
+  CHECK(rguard.rowsize() == 4);
+  empty.drop_rows({});
+  CHECK(throws<std::out_of_range>([&] { empty.drop_rows({0}); }));
+  std::cout << "[PASS] test_drop_cols_and_rows\n";
+}
+
 int main() {
   test_dimensions_and_num();
   test_range_stats();
   test_split_and_scaling();
   test_train_split();
   test_head_tail();
+  test_one_hot_encode();
+  test_label_encode();
+  test_drop_cols_and_rows();
   std::cout << "ALL Table TESTS PASSED\n";
 }

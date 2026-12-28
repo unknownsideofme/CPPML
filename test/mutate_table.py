@@ -1,8 +1,79 @@
 #!/usr/bin/env python3
 """Mutation tester for src/Table.h."""
 import sys
-from mutate_all import SUITES, run_suite
+
+TABLE_SUITE = (
+    "src/Table.h",
+    "test/test_table.cpp",
+    [
+        ("num_omits_coords",
+         'throw std::runtime_error("non-numeric cell at r=" + std::to_string(r) +\n                             ", c=" + std::to_string(c));',
+         'throw std::runtime_error("non-numeric cell");'),
+        ("colmax_uses_min",
+         "    const auto &col = num_col(static_cast<size_t>(idx));\n    double ans = col[l];\n    for (size_t i = l + 1; i <= r; i++) ans = std::max(ans, col[i]);",
+         "    const auto &col = num_col(static_cast<size_t>(idx));\n    double ans = col[l];\n    for (size_t i = l + 1; i <= r; i++) ans = std::min(ans, col[i]);"),
+        ("colmin_uses_max",
+         "    const auto &col = num_col(static_cast<size_t>(idx));\n    double ans = col[l];\n    for (size_t i = l + 1; i <= r; i++) ans = std::min(ans, col[i]);",
+         "    const auto &col = num_col(static_cast<size_t>(idx));\n    double ans = col[l];\n    for (size_t i = l + 1; i <= r; i++) ans = std::max(ans, col[i]);"),
+        ("colmean_off_by_one",
+         "    return ans / (r - l + 1);\n  }\n\n  double rowmax",
+         "    return ans / (r - l);\n  }\n\n  double rowmax"),
+        ("split_skips_erase",
+         "    std::vector<double> ans = std::move(num_col(c));\n    cols.erase(cols.begin() + static_cast<ptrdiff_t>(c));\n    return ans;",
+         "    std::vector<double> ans = std::move(num_col(c));\n    return ans;"),
+        ("apply_scale_ignores_zero_sd",
+         "      if (sd == 0.0) {\n        std::fill(col.begin(), col.end(), 0.0);\n      } else {",
+         "      if (false) {\n        std::fill(col.begin(), col.end(), 0.0);\n      } else {"),
+        ("apply_scale_skips_width_check",
+         'if (stats.size() != n) throw std::invalid_argument("scaler column mismatch");',
+         ""),
+        ("split_allows_test_eq_this",
+         "if (test == this || test == train)",
+         "if (test == train)"),
+        ("split_allows_test_eq_train",
+         "if (test == this || test == train)",
+         "if (test == this)"),
+        ("split_allows_bad_ratio",
+         "if (ratio < 0.0 || ratio > 1.0)",
+         "if (false)"),
+        ("split_unseeded_rand",
+         "std::srand(255);",
+         ""),
+        ("flatten_col_major_wrong_stride",
+         "std::copy_n(col.data(), m, ans.data() + j * m);",
+         "std::copy_n(col.data(), m, ans.data() + j);"),
+        ("tail_starts_at_zero",
+         "print_rows(n < m ? m - n : 0, m);",
+         "print_rows(0, m);"),
+        ("ohe_sets_zero_instead_of_one",
+         "for (size_t r = 0; r < m; r++) enc[codes[r]][r] = 1.0;",
+         "for (size_t r = 0; r < m; r++) enc[codes[r]][r] = 0.0;"),
+        ("ohe_skips_sort_desc",
+         "  void one_hot_encode(std::vector<size_t> target_cols) {\n    if (target_cols.empty()) return;\n    std::sort(target_cols.begin(), target_cols.end(), std::greater<size_t>());",
+         "  void one_hot_encode(std::vector<size_t> target_cols) {\n    if (target_cols.empty()) return;\n    std::sort(target_cols.begin(), target_cols.end());"),
+        ("ohe_appends_instead_of_inplace",
+         "      cols.insert(pos, std::make_move_iterator(enc_cols.begin()),",
+         "      cols.insert(cols.end(), std::make_move_iterator(enc_cols.begin()),"),
+        ("label_encode_always_zero",
+         "auto [it, _] = id.try_emplace(src[r], static_cast<double>(id.size()));",
+         "auto [it, _] = id.try_emplace(src[r], 0.0);"),
+        ("drop_cols_skips_sort_desc",
+         "  void drop_cols(std::vector<size_t> target_cols) {\n    if (target_cols.empty()) return;\n    std::sort(target_cols.begin(), target_cols.end(), std::greater<size_t>());",
+         "  void drop_cols(std::vector<size_t> target_cols) {\n    if (target_cols.empty()) return;\n    std::sort(target_cols.begin(), target_cols.end());"),
+        ("drop_cols_skips_dedup",
+         "    target_cols.erase(std::unique(target_cols.begin(), target_cols.end()),\n                      target_cols.end());\n    for (size_t c : target_cols) {\n      if (c >= cols.size())\n        throw std::out_of_range(\"column out of bounds: c=\" + std::to_string(c));\n    }\n    for (size_t c : target_cols)\n      cols.erase(cols.begin() + static_cast<ptrdiff_t>(c));",
+         "    for (size_t c : target_cols) {\n      if (c >= cols.size())\n        throw std::out_of_range(\"column out of bounds: c=\" + std::to_string(c));\n    }\n    for (size_t c : target_cols)\n      cols.erase(cols.begin() + static_cast<ptrdiff_t>(c));"),
+        ("drop_rows_inverts_mask",
+         "if (!drop[r]) {",
+         "if (drop[r]) {"),
+        ("drop_rows_skips_resize",
+         "v.resize(w);",
+         ""),
+    ],
+)
 
 if __name__ == "__main__":
-    killed, tested = run_suite("table", *SUITES["table"])
+    from mutate_all import run_suite
+
+    killed, tested = run_suite("table", *TABLE_SUITE)
     sys.exit(0 if tested and killed == tested else 1)
