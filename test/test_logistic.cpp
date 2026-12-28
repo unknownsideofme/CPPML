@@ -155,11 +155,15 @@ static void test_train_lbfgs_separable_and_reg() {
   std::cout << "[PASS] test_train_lbfgs_separable_and_reg\n";
 }
 
-static void test_train_lbfgs_housing() {
-  std::unique_ptr<Table> t(CSVReader::read_csv("datasets/housing.csv", {"ocean_proximity"}));
-  auto prices = t->split(static_cast<int>(t->colsize()) - 1);
-  std::vector<double> y(prices.size());
-  for (size_t i = 0; i < prices.size(); i++) y[i] = (prices[i] > 200000.0) ? 1.0 : 0.0;
+static void test_train_lbfgs_bank() {
+  std::unique_ptr<Table> t(CSVReader::read_csv(
+      "datasets/bank.csv",
+      {"day_of_week", "emp.var.rate", "cons.price.idx", "cons.conf.idx",
+       "euribor3m", "nr.employed"},
+      ';'));
+  t->label_encode({}, {"loan", "housing", "default", "y"});
+  t->one_hot_encode({}, {"job", "marital", "education", "contact", "month", "poutcome"});
+  auto y = t->split(static_cast<int>(t->colsize()) - 1);
   t->scale();
 
   // Small ring history (m_hist=3) and tight iteration budget exercise wrap-around and gamma scaling.
@@ -167,27 +171,27 @@ static void test_train_lbfgs_housing() {
   double c0 = m.cost(m.predict_proba(t.get()), y);
   m.train(t.get(), y, 20, 1e-6, 3);
   double c20 = m.cost(m.predict_proba(t.get()), y);
-  CHECK(std::isfinite(c20) && c20 < c0 && c20 < 0.362);
+  CHECK(std::isfinite(c20) && c20 < c0 && c20 < 0.2286);
 
-  // Finish converging to verify exact match against sklearn weights.
+  // Finish converging to verify exact weights and accuracy on bank.csv.
   m.train(t.get(), y, 80, 1e-6, 3);
   auto pred = m.predict(t.get());
   double c1 = m.cost(m.predict_proba(t.get()), y);
-  CHECK(approx(m.weights()[0], -0.60580, 1e-3));
-  CHECK(approx(m.weights()[8], 2.30162, 1e-3));
+  CHECK(approx(m.weights()[0], -2.89006, 1e-3));
+  CHECK(approx(m.weights()[1], 0.06745, 1e-3));
 
   size_t correct = 0;
   for (size_t i = 0; i < y.size(); i++)
     if (pred[i] == y[i]) correct++;
   double acc = static_cast<double>(correct) / static_cast<double>(y.size());
-  CHECK(acc > 0.84);
-  std::cout << "[PASS] test_train_lbfgs_housing (acc=" << acc << ", loss=" << c1 << ")\n";
+  CHECK(acc > 0.905);
+  std::cout << "[PASS] test_train_lbfgs_bank (acc=" << acc << ", loss=" << c1 << ")\n";
 }
 
 int main() {
   test_sigmoid_and_stability();
   test_cost_gradient_and_validation();
   test_train_lbfgs_separable_and_reg();
-  test_train_lbfgs_housing();
+  test_train_lbfgs_bank();
   std::cout << "ALL Logistic TESTS PASSED\n";
 }

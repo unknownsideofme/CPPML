@@ -19,6 +19,7 @@ All headers are `#pragma once`, header-only, and qualify standard library symbol
    - [`src/Stats.h` — `Stats<T>`](#srcstatsh--statst)
    - [`src/Linear.h` — `Linear`](#srclinearh--linear)
    - [`src/Logistic.h` — `Logistic`](#srclogistich--logistic)
+   - [`src/Classification.h` — `Classification`](#srcclassificationh--classification)
    - [`src/Matrix.h` — `Matrix<T>` (commented out)](#srcmatrixh--matrixt-commented-out)
 7. [Complete End-to-End Example](#complete-end-to-end-example)
 8. [Known Limits & Design Notes](#known-limits--design-notes)
@@ -29,18 +30,23 @@ All headers are `#pragma once`, header-only, and qualify standard library symbol
 
 ```
 .
-├── lin.cpp             # Main driver: load CSV -> split -> scale -> train -> evaluate
-├── demo.csv            # 100-row purely numeric house-price sample (5 columns)
-├── housing.csv         # 20,640-row California Housing dataset (10 columns, 207 blank rows, 1 text column)
-├── bank.csv            # 41,188-row bank marketing dataset (21 columns, ';' delimiter)
+├── Makefile            # Build, test, mutate, and benchmark targets
 ├── .clangd             # Configures clangd with -std=c++17 (required for std::variant)
 ├── .gitignore
-├── .github/workflows/  # Separate CI workflow per header + benchmark workflow
-│   ├── csv_reader.yml
-│   ├── table.yml
-│   ├── stats.yml
-│   ├── linear.yml
-│   └── benchmark.yml
+├── datasets/
+│   ├── demo.csv        # 100-row purely numeric house-price sample (5 columns)
+│   ├── housing.csv     # 20,640-row California Housing dataset (10 columns, 207 blank rows, 1 text column)
+│   └── bank.csv        # 41,188-row bank marketing dataset (21 columns, ';' delimiter)
+├── .github/
+│   ├── dependabot.yml  # Weekly GitHub Actions dependency updates
+│   └── workflows/      # Separate CI workflow per header + benchmark workflow
+│       ├── csv_reader.yml
+│       ├── table.yml
+│       ├── stats.yml
+│       ├── linear.yml
+│       ├── logistic.yml
+│       ├── classification.yml
+│       └── benchmark.yml
 ├── test/               # Zero-dependency unit tests + mutation testers
 │   ├── test_helpers.h
 │   ├── test_csv_reader.cpp
@@ -48,22 +54,28 @@ All headers are `#pragma once`, header-only, and qualify standard library symbol
 │   ├── test_stats.cpp
 │   ├── test_linear.cpp
 │   ├── test_logistic.cpp
-│   ├── mutate_all.py   # mutation tester: csv_reader, table, stats, linear, logistic
+│   ├── test_classification.cpp
+│   ├── mutate_all.py   # Runs all 6 mutation suites (87/87 killed)
+│   ├── mutate_csv_reader.py
 │   ├── mutate_table.py
-│   └── mutate_logistic.py
+│   ├── mutate_stats.py
+│   ├── mutate_linear.py
+│   ├── mutate_logistic.py
+│   └── mutate_classification.py
 ├── benchmark/          # C++ vs Python / NumPy / scikit-learn comparison
 │   ├── bench_cpp.cpp
 │   └── compare.py
-├── runfiles/           # Built binaries (lin, lapacke, logistic) and sources
+├── runfiles/           # Driver sources and built binaries (lin, lapacke, logistic)
 │   ├── lin.cpp
 │   ├── logistic.cpp
 │   └── lapacke.cpp
 └── src/
-    ├── csv_reader.h    # Single-read pointer-scanning CSV loader
-    ├── Table.h         # Column-major mixed-type table, range stats, splitting, scaling, printing
+    ├── csv_reader.h    # Single-read pointer-scanning CSV loader (custom delimiter + quote strip)
+    ├── Table.h         # Column-major mixed-type table, encoding, range stats, splitting, scaling
     ├── Stats.h         # Templated static statistics and scaling utilities
     ├── Linear.h        # Batch gradient descent + LAPACK OLS linear regression
-    ├── Logistic.h      # L-BFGS logistic regression with L2 regularization
+    ├── Logistic.h      # Column-major L-BFGS logistic regression (strong Wolfe + optional BLAS)
+    ├── Classification.h # Binary confusion matrix, accuracy, precision, recall, F1
     └── Matrix.h        # Commented-out dot-product stub
 ```
 
@@ -134,13 +146,13 @@ When prompted (`Enter the path to the csv file :`), type a relative or full path
 make lin              # build ./lin (auto-selects Accelerate on macOS, OpenBLAS/LAPACKE on Linux)
 make USE_MKL=1 lin    # build ./lin with Intel oneMKL on Linux x86_64
 make lapacke          # build ./lapacke (closed-form OLS driver)
-make test             # compile and run all 5 test suites with ASan + UBSan
-make mutate           # run all mutation suites (79/79 killed)
+make test             # compile and run all 6 test suites with ASan + UBSan
+make mutate           # run all 6 mutation suites (87/87 killed)
 make bench            # run python3 benchmark/compare.py (C++ vs Python/sklearn)
 make clean            # remove built binaries
 ```
 
-The `make test` target builds and runs: `test_csv_reader`, `test_table`, `test_stats`, `test_linear`, `test_logistic`. `test_linear` and `test_logistic` link LAPACK flags automatically.
+The `make test` target builds and runs: `test_csv_reader`, `test_table`, `test_stats`, `test_linear`, `test_logistic`, `test_classification`. `test_linear` links LAPACK flags automatically; `Logistic.h` compiles standalone and enables `cblas_dgemv` acceleration when passed `-DUSE_BLAS` (used by `benchmark/compare.py`).
 
 ### Compiler Flags Used
 
@@ -155,48 +167,19 @@ The `make test` target builds and runs: `test_csv_reader`, `test_table`, `test_s
 
 | Dataset | Raw Rows | Loaded Rows | Columns | Notes |
 |---|---:|---:|---:|---|
-| `demo.csv` | 100 | 100 | 5 | All numeric (`area_sqft,bedrooms,age_years,distance_to_city_km,price`) |
-| `housing.csv` | 20,640 | 20,433 | 9 (or 10) | 207 rows have blank `total_bedrooms` (skipped); `ocean_proximity` is text (`NEAR BAY`, `INLAND`, `NEAR OCEAN`, `ISLAND`, `<1H OCEAN`); target `median_house_value` is column 8 |
-| `bank.csv` | 41,188 | 41,188 | 21 | `;` delimiter; mixed numeric/text; target `y` is column 20 |
+| `datasets/demo.csv` | 100 | 100 | 5 | All numeric (`area_sqft,bedrooms,age_years,distance_to_city_km,price`) |
+| `datasets/housing.csv` | 20,640 | 20,433 | 9 (or 10) | 207 rows have blank `total_bedrooms` (skipped); `ocean_proximity` is text (`NEAR BAY`, `INLAND`, `NEAR OCEAN`, `ISLAND`, `<1H OCEAN`); target `median_house_value` is column 8 |
+| `datasets/bank.csv` | 41,188 | 41,188 | 21 (15 kept) | `;` delimiter; quoted strings; 6 extra macro/day cols dropped in `runfiles/logistic.cpp` & benchmarks; target `y` (`"no"`/`"yes"`) |
 
-### Measured Timings on `housing.csv` (median of 5 runs, 80/20 split, 10,000 epochs, `lr = 0.01`, `-O3`)
+Benchmarks are listed directly under each utility section below, recorded on two platforms:
+- **Linux x86_64 (CI):** `Mon 2026-12-28 08:59:36 UTC` — `Linux 7.0.0-1024-azure (x86_64) | INTEL(R) XEON(R) PLATINUM 8573C (4 cores) | GitHub Actions: ubuntu26 (20261214.36.1)`
+- **Apple Silicon (local):** `Mon 2026-12-28 14:19:57 IST` — `Darwin 27.0.0 (arm64) | Apple M4 (10 cores) | local`
 
-After columnar `Table`, locale-free fast decimal CSV parsing, and column-major Apple Accelerate `dgels_` (Linux uses OpenBLAS/LAPACKE, or Intel oneMKL via `make USE_MKL=1`):
-
-```text
-Stage            Implementation                     Time    vs C++  Notes
---------------------------------------------------------------------------------------------
-read_csv         C++ CSVReader (-O3)             3.40 ms     1.00x
-read_csv         Python csv + numpy             27.00 ms     7.95x
-
-split+scale      C++ Table (-O3)                 0.40 ms     1.00x
-split+scale      NumPy permutation+zscore        0.92 ms     2.28x
-split+scale      sklearn split+Scaler            1.40 ms     3.47x
-
-train            C++ batch GD (10000)          553.47 ms     1.00x  epochs=10000
-train            C++ LAPACKE (OLS)               1.01 ms    0.002x  closed-form
-train            NumPy batch GD (10000)        783.77 ms     1.42x  epochs=10000
-train            NumPy lstsq (OLS)               0.71 ms    0.001x  closed-form
-train            sklearn LinearRegression        1.08 ms    0.002x  closed-form
-
-predict (test)   C++ Linear::predict             0.02 ms     1.00x
-predict (test)   NumPy matvec (GD)               0.01 ms     0.50x
-predict (test)   sklearn predict                 0.06 ms     2.76x
-```
-
-Total end-to-end C++ OLS pipeline (`read_csv` + `split+scale` + `train` + `predict`): **~4.8 ms**, beating `sklearn` on `split+scale` (**3.47×**), `train` (**1.07×**), and `predict` (**2.76×**), and beating Python `csv` on `read_csv` (**7.95×**).
-
-### Shared-Split RMSE Comparison (80/20 split, identical rows)
-
-```text
-Model                        Train RMSE     Test RMSE   Test vs C++
---------------------------------------------------------------------
-C++ batch GD (10000)           69286.86      70902.18         +0.00
-C++ LAPACKE (OLS)              69284.17      70859.54        -42.63
-NumPy batch GD (10000)         69286.86      70902.17         -0.01
-NumPy lstsq (OLS)              69284.17      70859.54        -42.63
-sklearn LinearRegression       69284.17      70859.54        -42.63
-```
+Jump to results:
+- [`CSVReader::read_csv` benchmark](#benchmark--csvreaderread_csv)
+- [`Table` `split+scale` benchmark](#benchmark--table-split--scale)
+- [`Linear` training, prediction & RMSE benchmark](#benchmark--linear-regression-housingcsv)
+- [`Logistic` training, prediction & classification metrics benchmark](#benchmark--logistic-regression-bankcsv)
 
 Run locally (optional: install `pandas` to include `pandas.read_csv`):
 ```bash
@@ -209,7 +192,8 @@ make bench            # runs python3 benchmark/compare.py
 |---|---:|---:|---:|---:|
 | Initial `stringstream` + row-major `Cell` + `-O0` GD | ~24.7 ms | ~1.7 ms | ~9,672 ms | — |
 | `-O3` + fused single-pass GD | 7.27 ms | 1.72 ms | 541.22 ms | 0.04 ms |
-| + Columnar `Table` + fast decimal parser + col-major Accelerate OLS | **3.40 ms** | **0.40 ms** | **1.01 ms** | **0.02 ms** |
+| + Columnar `Table` + fast decimal parser + col-major Accelerate OLS (Apple M4) | 2.35 ms | 0.32 ms | 0.63 ms | 0.00 ms |
+| + GitHub Actions x86_64 Xeon (`ubuntu26`, OpenBLAS/LAPACKE) | 6.80 ms | 0.44 ms | 1.18 ms | 0.01 ms |
 
 ---
 
@@ -218,11 +202,11 @@ make bench            # runs python3 benchmark/compare.py
 Run unit tests (with sanitizers) and mutation tests locally via `Makefile`:
 
 ```bash
-make test             # compile and run all 5 test suites with ASan + UBSan
-make mutate           # run all mutation suites (79/79 killed)
+make test             # compile and run all 6 test suites with ASan + UBSan
+make mutate           # run all 6 mutation suites (87/87 killed)
 ```
 
-Each active header has its own workflow under `.github/workflows/` (`csv_reader.yml`, `table.yml`, `stats.yml`, `linear.yml`) that runs unit tests under both `-g -fsanitize=address,undefined` and `-O3 -DNDEBUG`, followed by that header's mutation suite. (`linear.yml` and `benchmark.yml` install `liblapacke-dev libopenblas-dev` on Linux Intel/AMD runners.)
+Each active header has its own workflow under `.github/workflows/` (`csv_reader.yml`, `table.yml`, `stats.yml`, `linear.yml`, `logistic.yml`, `classification.yml`) that runs unit tests under both `-g -fsanitize=address,undefined` and `-O3 -DNDEBUG`, followed by that header's mutation suite. (`linear.yml` and `benchmark.yml` install `liblapacke-dev libopenblas-dev` on Linux Intel/AMD runners.) `.github/dependabot.yml` checks GitHub Actions updates weekly.
 
 `benchmark.yml` runs `benchmark/compare.py` on every push to `main`, PR, and manual trigger, and stores results in two places on GitHub:
 1. **Actions → Benchmarks → run → Summary** (rendered inline on the run page via `$GITHUB_STEP_SUMMARY`).
@@ -320,6 +304,28 @@ int main() {
 }
 ```
 
+#### Benchmark — `CSVReader::read_csv`
+
+**Dataset:** `datasets/housing.csv` (20,433 loaded rows × 9 numeric columns, median of 5 runs, `-O3`)
+
+- **Ubuntu (`ubuntu26`):** `Mon 2026-12-28 08:59:36 UTC` — `Linux 7.0.0-1024-azure (x86_64) | INTEL(R) XEON(R) PLATINUM 8573C (4 cores) | GitHub Actions: ubuntu26 (20261214.36.1)`
+
+```text
+Stage            Implementation                     Time    vs C++  Notes
+--------------------------------------------------------------------------------------------
+read_csv         C++ CSVReader (-O3)             6.80 ms     1.00x
+read_csv         Python csv + numpy             55.46 ms     8.15x
+```
+
+- **Apple Silicon (M4):** `Mon 2026-12-28 14:19:57 IST` — `Darwin 27.0.0 (arm64) | Apple M4 (10 cores) | local`
+
+```text
+Stage            Implementation                     Time    vs C++  Notes
+--------------------------------------------------------------------------------------------
+read_csv         C++ CSVReader (-O3)             2.35 ms     1.00x
+read_csv         Python csv + numpy             26.31 ms    11.20x
+```
+
 ---
 
 ### `src/Table.h` — `Column` & `Table`
@@ -410,9 +416,9 @@ int main() {
 
 #### Column Extraction — `split(int idx)`
 
-Extracts column `idx` from every row as a `std::vector<double>` and **erases it from the table in place** (commonly used to pull out the target vector `y`). Complexity O(rows × cols) because `std::vector::erase` shifts elements after `idx` in every row.
+Moves column `idx` out of `cols` as a `std::vector<double>` and erases that single column entry from `cols` (O(1) column move; commonly used to pull out the target vector `y`).
 
-**Throws:** `std::out_of_range` if `idx < 0 || idx >= colsize()`; `std::runtime_error` from `num()` if any cell in column `idx` is a `std::string`.
+**Throws:** `std::out_of_range` if `idx < 0 || idx >= colsize()`; `std::runtime_error` from `num_col()` if column `idx` is a `std::string`.
 
 #### Example — Split off the target column
 
@@ -437,7 +443,7 @@ int main() {
 
 Z-score standardization: $x' = \frac{x - \mu}{\sigma}$, where $\mu$ = mean and $\sigma = \sqrt{\frac{1}{m}\sum (x_i - \mu)^2}$ (population std dev).
 
-- Computes `{mean, sd}` for each column whose row 0 holds a `double` (skips string columns), stores `{0.0, 0.0}` for skipped columns.
+- Computes `{mean, sd}` for each numeric column (`is_numeric(j)`), storing `{0.0, 0.0}` for string columns.
 - Calls `apply_scale(stats)` to transform the table in place, and returns `stats`.
 - Constant columns (`sd == 0.0`) are replaced with `0.0` (avoids division by zero / `NaN`).
 - Empty table returns a zero-filled `stats` vector without error.
@@ -447,7 +453,7 @@ Z-score standardization: $x' = \frac{x - \mu}{\sigma}$, where $\mu$ = mean and $
 
 Applies precomputed `{mean, sd}` pairs to numeric columns in place. Use `train.scale()`'s return value on `test` (or future unseen inputs) to **prevent data leakage**.
 
-- Skips columns where row 0 is a `std::string`; writes `0.0` when `sd == 0.0`.
+- Skips string columns (`!is_numeric(j)`); writes `0.0` when `sd == 0.0`.
 - Empty table: no-op.
 - Throws `std::invalid_argument("scaler column mismatch")` if `stats.size() != colsize()`.
 - Complexity O(rows × cols) time, O(1) extra space.
@@ -495,12 +501,12 @@ Returns `std::rand() % (upper - lower + 1) + lower` (inclusive range `[lower, up
 
 Splits the table into train and test subsets using a fixed seed `255` for reproducible splits.
 
-1. Clears `test->table` and reserves `test_size = static_cast<size_t>(rowsize() * ratio)`.
-2. Seeds `std::srand(255)`.
-3. Repeats `test_size` times: picks a random `idx` in `[0, rowsize()−1]`, moves `table[idx]` into `test->table`, swaps `table.back()` into `table[idx]` (when not already the last row), and calls `pop_back()`.
-4. If `train != this`, moves remaining rows into `train->table`.
+1. Seeds `std::srand(255)` and pre-allocates typed destination columns in `test->cols` for `test_size = static_cast<size_t>(rowsize() * ratio)`.
+2. Generates random swap indices once in `[0, rem - 1]`.
+3. Swap-and-pops every column in lockstep into `test->cols`.
+4. If `train != this`, moves remaining columns into `train->cols`.
 
-Complexity O(test_size) row moves (no vector shifts or row copies — much faster than `erase(begin() + idx)`).
+Complexity O(test_size × cols) element moves (no vector shifts).
 
 **Throws:**
 - `std::invalid_argument("null table pointer")` if `!train || !test`.
@@ -560,13 +566,13 @@ int main() {
 }
 ```
 
-#### Flattening — `flatten()` and `flatten_col_major()`
+#### Flattening — `flatten_row_major()` and `flatten_col_major()`
 
-**`std::vector<double> flatten() const`** — row-major flatten: `ans[i * n + j] = col_j[i]`. Throws `std::runtime_error` if any column is non-numeric.
+**`std::vector<double> flatten_row_major() const`** — row-major flatten: `ans[i * n + j] = col_j[i]`. Throws `std::runtime_error` if any column is non-numeric.
 
-**`std::vector<double> flatten_col_major() const`** — column-major flatten: `ans[j * m + i] = col_j[i]`. Throws `std::runtime_error` if any column is non-numeric.
+**`std::vector<double> flatten_col_major() const`** — column-major flatten: `ans[j * m + i] = col_j[i]` (pure `std::copy_n` per column, zero transpose). Throws `std::runtime_error` if any column is non-numeric.
 
-Used by `Logistic::train()` to build a contiguous feature matrix for the optimizer.
+Used by `Logistic::train()` (when `-DUSE_BLAS` is enabled) to build a contiguous column-major feature matrix for `cblas_dgemv`.
 
 #### Example — flatten
 
@@ -581,7 +587,7 @@ int main() {
             std::vector<double>{2.0, 4.0}};
 
   // row-major: {1, 2, 3, 4}
-  auto row_major = t.flatten();
+  auto row_major = t.flatten_row_major();
   // column-major: {1, 3, 2, 4}
   auto col_major = t.flatten_col_major();
 
@@ -649,6 +655,30 @@ int main() {
   l.drop_cols({1});  // drop the numeric col at index 1
   std::cout << "cols after drop: " << l.colsize() << "\n"; // 1
 }
+```
+
+#### Benchmark — `Table` `split` + `scale`
+
+**Dataset:** `datasets/housing.csv` (80/20 split, target extraction, train z-score fit + test transform, median of 5 runs, `-O3`)
+
+- **Ubuntu (`ubuntu26`):** `Mon 2026-12-28 08:59:36 UTC` — `Linux 7.0.0-1024-azure (x86_64) | INTEL(R) XEON(R) PLATINUM 8573C (4 cores) | GitHub Actions: ubuntu26 (20261214.36.1)`
+
+```text
+Stage            Implementation                     Time    vs C++  Notes
+--------------------------------------------------------------------------------------------
+split+scale      C++ Table (-O3)                 0.44 ms     1.00x
+split+scale      NumPy permutation+zscore        3.48 ms     7.88x
+split+scale      sklearn split+Scaler            5.46 ms    12.34x
+```
+
+- **Apple Silicon (M4):** `Mon 2026-12-28 14:19:57 IST` — `Darwin 27.0.0 (arm64) | Apple M4 (10 cores) | local`
+
+```text
+Stage            Implementation                     Time    vs C++  Notes
+--------------------------------------------------------------------------------------------
+split+scale      C++ Table (-O3)                 0.32 ms     1.00x
+split+scale      NumPy permutation+zscore        0.86 ms     2.73x
+split+scale      sklearn split+Scaler            1.49 ms     4.71x
 ```
 
 ---
@@ -823,13 +853,73 @@ int main() {
 }
 ```
 
+#### Benchmark — Linear Regression (`housing.csv`)
+
+**Dataset:** `datasets/housing.csv` (80/20 shared split, 10,000 epochs, `lr = 0.01`, median of 5 runs, `-O3`)
+
+- **Ubuntu (`ubuntu26`):** `Mon 2026-12-28 08:59:36 UTC` — `Linux 7.0.0-1024-azure (x86_64) | INTEL(R) XEON(R) PLATINUM 8573C (4 cores) | GitHub Actions: ubuntu26 (20261214.36.1)`
+
+```text
+Stage            Implementation                     Time    vs C++  Notes
+--------------------------------------------------------------------------------------------
+train            C++ batch GD (10000)          621.40 ms     1.00x  epochs=10000
+train            C++ LAPACKE (OLS)               1.18 ms    0.002x  closed-form
+train            NumPy batch GD (10000)       1180.45 ms     1.90x  epochs=10000
+train            NumPy lstsq (OLS)               1.27 ms    0.002x  closed-form
+train            sklearn LinearRegression        2.56 ms    0.004x  closed-form
+
+predict (test)   C++ Linear::predict             0.01 ms     1.00x
+predict (test)   NumPy matvec (GD)               0.01 ms     1.56x
+predict (test)   sklearn predict                 0.11 ms    16.64x
+```
+
+Shared-split RMSE comparison (80/20 split, identical rows):
+
+```text
+Model                        Train RMSE     Test RMSE   Test vs C++
+--------------------------------------------------------------------
+C++ batch GD (10000)           69193.69      71053.65         +0.00
+C++ LAPACKE (OLS)              69189.52      71039.26        -14.39
+NumPy batch GD (10000)         69193.69      71053.65         -0.00
+NumPy lstsq (OLS)              69189.52      71039.26        -14.39
+sklearn LinearRegression       69189.52      71039.26        -14.39
+```
+
+- **Apple Silicon (M4):** `Mon 2026-12-28 14:19:57 IST` — `Darwin 27.0.0 (arm64) | Apple M4 (10 cores) | local`
+
+```text
+Stage            Implementation                     Time    vs C++  Notes
+--------------------------------------------------------------------------------------------
+train            C++ batch GD (10000)          562.63 ms     1.00x  epochs=10000
+train            C++ LAPACKE (OLS)               0.63 ms    0.001x  closed-form
+train            NumPy batch GD (10000)        771.02 ms     1.37x  epochs=10000
+train            NumPy lstsq (OLS)               0.71 ms    0.001x  closed-form
+train            sklearn LinearRegression        1.07 ms    0.002x  closed-form
+
+predict (test)   C++ Linear::predict             0.00 ms     1.00x
+predict (test)   NumPy matvec (GD)               0.01 ms     2.76x
+predict (test)   sklearn predict                 0.07 ms    17.20x
+```
+
+Shared-split RMSE comparison (80/20 split, identical rows):
+
+```text
+Model                        Train RMSE     Test RMSE   Test vs C++
+--------------------------------------------------------------------
+C++ batch GD (10000)           69286.86      70902.18         +0.00
+C++ LAPACKE (OLS)              69284.17      70859.54        -42.63
+NumPy batch GD (10000)         69286.86      70902.17         -0.01
+NumPy lstsq (OLS)              69284.17      70859.54        -42.63
+sklearn LinearRegression       69284.17      70859.54        -42.63
+```
+
 ---
 
 ### `src/Logistic.h` — `Logistic`
 
-Includes: `<cmath>`, `<cstdlib>`, `<iostream>`, `<sstream>`, `<string>`, `"Table.h"`.
+Includes: `<algorithm>`, `<cmath>`, `<stdexcept>`, `<string>`, `<vector>`, `"Table.h"` (plus `<Accelerate/Accelerate.h>`, `<mkl_cblas.h>`, or `<cblas.h>` only when compiled with `-DUSE_BLAS`).
 
-Logistic regression with binary cross-entropy loss, L2 regularization, and an L-BFGS optimizer (two-loop recursion + Armijo backtracking line search).
+Logistic regression with binary cross-entropy loss, L2 regularization, and a column-major L-BFGS optimizer (two-loop recursion + strong Wolfe line search).
 
 - `n` — number of input features.
 - `lambda` — L2 penalty strength (`lambda = 1 / C` to match sklearn convention); `lambda = 0` disables regularization. The bias weight `w[0]` is **not** penalized.
@@ -871,10 +961,11 @@ Unregularized data-only mean gradient (matching `cost()`; `train()` adds the L2 
 
 #### `void train(Table *x, const std::vector<double>& y, int max_iter = 100, double tol = 1e-4, size_t m_hist = 10)`
 
-Fits weights via L-BFGS:
-- Early-stops when the infinity norm of the gradient falls below `tol`.
-- Builds a fixed ring history of `(s, y)` vector pairs; falls back to steepest descent if numerical noise breaks descent.
-- Uses Armijo backtracking (`c1 = 1e-4`) instead of strong Wolfe.
+Fits weights via column-major L-BFGS:
+- 3-step column-major pass (`z = X * w`, single shared `std::exp(-fabs(z))` for `log1p` and `sigmoid`, `grad = X^T * err`). Uses `cblas_dgemv` on `flatten_col_major()` when compiled with `-DUSE_BLAS`, or contiguous column loops with zero extra dependencies otherwise.
+- Early-stops when the **mean** gradient infinity norm (`||g||_inf / m`) falls below `tol`, matching `sklearn`'s `tol` scaling.
+- Fixed ring buffer for the last `m_hist` `(s, y)` pairs; falls back to steepest descent if numerical noise breaks descent.
+- Uses textbook **strong Wolfe line search** (Nocedal & Wright Alg. 3.5 + 3.6 with bisection `zoom`, `c1 = 1e-4`, `c2 = 0.9`, `a_max = 64.0`).
 - Throws `std::runtime_error("non-finite loss in train()")` or `("non-finite gradient in train()")` on divergence.
 
 **Throws:** `std::invalid_argument` on null `x`, empty input, invalid dimensions, `max_iter < 0`, `tol < 0`, `m_hist == 0`, or non-binary labels.
@@ -968,6 +1059,70 @@ int main() {
   std::cout << "accuracy: " << acc << "\n";
 }
 ```
+
+#### Benchmark — Logistic Regression (`bank.csv`)
+
+**Dataset:** `datasets/bank.csv` (32,951 train / 8,237 test, 47 features after dropping 6 macro/day cols + label-encoding `loan`/`housing`/`default`/`y` + one-hot-encoding `job`/`marital`/`education`/`contact`/`month`/`poutcome`; `C = 1.0`, `lbfgs`, `tol = 1e-4`, `max_iter = 100`, median of 5 runs, `-O3 -DUSE_BLAS`)
+
+- **Ubuntu (`ubuntu26`):** `Mon 2026-12-28 08:59:36 UTC` — `Linux 7.0.0-1024-azure (x86_64) | INTEL(R) XEON(R) PLATINUM 8573C (4 cores) | GitHub Actions: ubuntu26 (20261214.36.1)`
+
+```text
+Stage            Implementation                     Time    vs C++  Notes
+--------------------------------------------------------------------------------------------
+train            C++ Logistic (L-BFGS)          38.50 ms     1.00x  max_iter=100
+train            sklearn LogisticReg           162.80 ms     4.23x  max_iter=100
+
+predict (test)   C++ Logistic::predict           0.19 ms     1.00x
+predict (test)   sklearn predict                 0.62 ms     3.27x
+```
+
+Shared-split classification metrics (80/20 split, identical rows):
+
+```text
+Model                       Accuracy  Precision     Recall         F1    LogLoss
+------------------------------------------------------------------------------
+C++ Logistic (L-BFGS)         0.9066     0.6439     0.3773     0.4758     0.2390
+sklearn LogisticReg           0.9065     0.6433     0.3762     0.4748     0.2390
+```
+
+- **Apple Silicon (M4):** `Mon 2026-12-28 14:19:57 IST` — `Darwin 27.0.0 (arm64) | Apple M4 (10 cores) | local`
+
+```text
+Stage            Implementation                     Time    vs C++  Notes
+--------------------------------------------------------------------------------------------
+train            C++ Logistic (L-BFGS)           9.48 ms     1.00x  max_iter=100
+train            sklearn LogisticReg             9.12 ms     0.96x  max_iter=100
+
+predict (test)   C++ Logistic::predict           0.07 ms     1.00x
+predict (test)   sklearn predict                 0.15 ms     2.02x
+```
+
+Shared-split classification metrics (80/20 split, identical rows):
+
+```text
+Model                       Accuracy  Precision     Recall         F1    LogLoss
+------------------------------------------------------------------------------
+C++ Logistic (L-BFGS)         0.9057     0.6828     0.3417     0.4555     0.2310
+sklearn LogisticReg           0.9055     0.6829     0.3396     0.4537     0.2309
+```
+
+---
+
+### `src/Classification.h` — `Classification`
+
+Includes: `<cmath>`, `<cstddef>`, `<stdexcept>`, `<string>`, `<vector>`.
+
+Binary classification metrics built from the confusion matrix (`tp`, `tn`, `fp`, `fn`).
+
+| Method | Signature | Description | Edge Cases / Throws |
+|---|---|---|---|
+| `Classification` | `Classification(const std::vector<double>& y_true, const std::vector<double>& y_pred)` | Computes confusion counts via `calculate()` | size mismatch or non-`{0, 1}` → `std::invalid_argument` |
+| `calculate` | `void calculate(const std::vector<double>& y_true, const std::vector<double>& y_pred)` | Resets counts and recomputes `tp`/`tn`/`fp`/`fn` | size mismatch or non-`{0, 1}` → `std::invalid_argument` |
+| `accuracy` | `double accuracy() const` | $(TP + TN) / (TP + TN + FP + FN)$ | returns `0.0` if empty |
+| `precision` | `double precision() const` | $TP / (TP + FP)$ | returns `0.0` if `TP + FP == 0` |
+| `recall` | `double recall() const` | $TP / (TP + FN)$ | returns `0.0` if `TP + FN == 0` |
+| `f1_score` | `double f1_score() const` | $2 \cdot \frac{P \cdot R}{P + R}$ | returns `0.0` if `P + R == 0` |
+| `scores` | `std::vector<double> scores() const` | `{accuracy, precision, recall, f1_score}` | safe on empty |
 
 ---
 
