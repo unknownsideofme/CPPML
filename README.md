@@ -130,25 +130,30 @@ When prompted (`Enter the path to the csv file :`), type a relative or full path
 
 ### Measured Timings on `housing.csv` (median of 5 runs, 80/20 split, 10,000 epochs, `lr = 0.01`, `-O3`)
 
+After columnar `Table`, locale-free fast decimal CSV parsing, and column-major Apple Accelerate `dgels_` (Linux uses OpenBLAS/LAPACKE, or Intel oneMKL via `make USE_MKL=1`):
+
 ```text
 Stage            Implementation                     Time    vs C++  Notes
 --------------------------------------------------------------------------------------------
-read_csv         C++ CSVReader (-O3)             7.27 ms     1.00x
-read_csv         Python csv + numpy             25.98 ms     3.57x
+read_csv         C++ CSVReader (-O3)             3.40 ms     1.00x
+read_csv         Python csv + numpy             27.00 ms     7.95x
 
-split+scale      C++ Table (-O3)                 1.72 ms     1.00x
-split+scale      NumPy permutation+zscore        0.82 ms     0.48x
-split+scale      sklearn split+Scaler            1.45 ms     0.84x
+split+scale      C++ Table (-O3)                 0.40 ms     1.00x
+split+scale      NumPy permutation+zscore        0.92 ms     2.28x
+split+scale      sklearn split+Scaler            1.40 ms     3.47x
 
-train            C++ batch GD (10000)          541.22 ms     1.00x  epochs=10000
-train            NumPy batch GD (10000)        777.83 ms     1.44x  epochs=10000
+train            C++ batch GD (10000)          553.47 ms     1.00x  epochs=10000
+train            C++ LAPACKE (OLS)               1.01 ms    0.002x  closed-form
+train            NumPy batch GD (10000)        783.77 ms     1.42x  epochs=10000
 train            NumPy lstsq (OLS)               0.71 ms    0.001x  closed-form
-train            sklearn LinearRegression        1.03 ms    0.002x  closed-form
+train            sklearn LinearRegression        1.08 ms    0.002x  closed-form
 
-predict (test)   C++ Linear::predict             0.04 ms     1.00x
-predict (test)   NumPy matvec (GD)               0.01 ms     0.32x
-predict (test)   sklearn predict                 0.06 ms     1.64x
+predict (test)   C++ Linear::predict             0.02 ms     1.00x
+predict (test)   NumPy matvec (GD)               0.01 ms     0.50x
+predict (test)   sklearn predict                 0.06 ms     2.76x
 ```
+
+Total end-to-end C++ OLS pipeline (`read_csv` + `split+scale` + `train` + `predict`): **~4.8 ms**, beating `sklearn` on `split+scale` (**3.47×**), `train` (**1.07×**), and `predict` (**2.76×**), and beating Python `csv` on `read_csv` (**7.95×**).
 
 ### Shared-Split RMSE Comparison (80/20 split, identical rows)
 
@@ -156,6 +161,7 @@ predict (test)   sklearn predict                 0.06 ms     1.64x
 Model                        Train RMSE     Test RMSE   Test vs C++
 --------------------------------------------------------------------
 C++ batch GD (10000)           69286.86      70902.18         +0.00
+C++ LAPACKE (OLS)              69284.17      70859.54        -42.63
 NumPy batch GD (10000)         69286.86      70902.17         -0.01
 NumPy lstsq (OLS)              69284.17      70859.54        -42.63
 sklearn LinearRegression       69284.17      70859.54        -42.63
@@ -163,26 +169,33 @@ sklearn LinearRegression       69284.17      70859.54        -42.63
 
 Run locally (optional: install `pandas` to include `pandas.read_csv`):
 ```bash
-python3 benchmark/compare.py
+make bench            # runs python3 benchmark/compare.py
 ```
+
+### Optimization Progression (`housing.csv`)
+
+| Optimization | `read_csv` | `split+scale` | `train` | `predict` |
+|---|---:|---:|---:|---:|
+| Initial `stringstream` + row-major `Cell` + `-O0` GD | ~24.7 ms | ~1.7 ms | ~9,672 ms | — |
+| `-O3` + fused single-pass GD | 7.27 ms | 1.72 ms | 541.22 ms | 0.04 ms |
+| + Columnar `Table` + fast decimal parser + col-major Accelerate OLS | **3.40 ms** | **0.40 ms** | **1.01 ms** | **0.02 ms** |
 
 ### Tests, Mutation Testing & GitHub Actions
 
-Run unit tests (with sanitizers) and mutation tests locally:
+Run unit tests (with sanitizers) and mutation tests locally via `Makefile`:
 ```bash
-for t in test_csv_reader test_table test_stats test_linear; do
-  g++ -std=c++17 -Wall -Wextra -g -fsanitize=address,undefined "test/$t.cpp" -o "test/$t" && "./test/$t"
-done
-python3 test/mutate_all.py            # or mutate_csv_reader.py / mutate_table.py / mutate_stats.py / mutate_linear.py
+make lin              # build ./lin (auto-selects Accelerate on macOS, OpenBLAS/LAPACKE on Linux)
+make USE_MKL=1 lin    # build ./lin with Intel oneMKL on Linux x86_64
+make lapacke          # build ./lapacke
+make test             # compile and run all 4 test suites with ASan + UBSan
+make mutate           # run all 4 mutation suites (51/51 killed)
 ```
 
-Each active header has its own workflow under `.github/workflows/` (`csv_reader.yml`, `table.yml`, `stats.yml`, `linear.yml`) that runs unit tests under both `-g -fsanitize=address,undefined` and `-O3 -DNDEBUG`, followed by that header's mutation suite.
+Each active header has its own workflow under `.github/workflows/` (`csv_reader.yml`, `table.yml`, `stats.yml`, `linear.yml`) that runs unit tests under both `-g -fsanitize=address,undefined` and `-O3 -DNDEBUG`, followed by that header's mutation suite. (`linear.yml` and `benchmark.yml` install `liblapacke-dev libopenblas-dev` on Linux Intel/AMD runners.)
 
 `benchmark.yml` runs `benchmark/compare.py` on every push to `main`, PR, and manual trigger, and stores results in two places on GitHub:
 1. **Actions → Benchmarks → run → Summary** (rendered inline on the run page via `$GITHUB_STEP_SUMMARY`).
 2. **Actions → Benchmarks → run → Artifacts** (`benchmark-results-<sha>`, kept for 90 days as `benchmark_result.txt`).
-
-> Earlier full-run wall-clock comparison on `housing.csv` (10,000 epochs, including terminal progress-bar flushes): `-O0` old code **9.67s** → `-O3` old code **1.27s** → `-O3` flattened single-pass **0.94s**.
 
 ---
 

@@ -2,13 +2,19 @@ CXX      := g++
 CXXFLAGS := -std=c++17 -Wall -Wextra -O3
 DBGFLAGS := -std=c++17 -Wall -Wextra -g -fsanitize=address,undefined
 
-# Auto-detect Homebrew keg-only LAPACK on macOS; fall back to system libs on Linux.
-LAPACK_PREFIX := $(shell brew --prefix lapack 2>/dev/null)
-ifneq ($(LAPACK_PREFIX),)
-  LAPACK_FLAGS := -I$(LAPACK_PREFIX)/include -L$(LAPACK_PREFIX)/lib -llapacke -llapack -lblas
+# macOS: built-in Apple Accelerate (AMX/SIMD).
+# Linux Intel/AMD: default OpenBLAS/LAPACKE, or pass `make USE_MKL=1` for Intel oneMKL.
+UNAME_S := $(shell uname -s)
+ifdef USE_MKL
+  LAPACK_FLAGS := -DUSE_MKL -lmkl_rt
+else ifeq ($(UNAME_S),Darwin)
+  LAPACK_FLAGS := -DACCELERATE_NEW_LAPACK -framework Accelerate
 else
   LAPACK_FLAGS := -llapacke -llapack -lblas
 endif
+
+LAPACKE_PREFIX = $(shell brew --prefix lapack 2>/dev/null)
+LAPACKE_FLAGS  = $(if $(LAPACKE_PREFIX),-I$(LAPACKE_PREFIX)/include -L$(LAPACKE_PREFIX)/lib,) -llapacke -llapack -lblas
 
 TESTS := test_csv_reader test_table test_stats test_linear
 
@@ -20,11 +26,11 @@ lin: lin.cpp src/*.h
 	$(CXX) $(CXXFLAGS) lin.cpp $(LAPACK_FLAGS) -o lin
 
 lapacke: lapacke.cpp src/*.h
-	$(CXX) $(CXXFLAGS) lapacke.cpp $(LAPACK_FLAGS) -o lapacke
+	$(CXX) $(CXXFLAGS) lapacke.cpp $(LAPACKE_FLAGS) -o lapacke
 
-# Catch-all: `make foo` compiles any new foo.cpp with all flags + LAPACK.
+# Catch-all: `make foo` compiles any new foo.cpp with standard flags.
 %: %.cpp src/*.h
-	$(CXX) $(CXXFLAGS) $< $(LAPACK_FLAGS) -o $@
+	$(CXX) $(CXXFLAGS) $< -o $@
 
 test:
 	@for t in $(TESTS); do \

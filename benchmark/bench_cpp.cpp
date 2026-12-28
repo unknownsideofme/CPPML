@@ -33,9 +33,9 @@ static void dump_split(const std::string &path, const Table &x,
                        const std::vector<double> &y) {
   std::ofstream out(path);
   out << std::setprecision(17);
-  for (size_t i = 0; i < x.table.size(); i++) {
-    for (size_t j = 0; j < x.table[i].size(); j++)
-      out << x.num(i, j) << ",";
+  size_t m = x.rowsize(), n = x.colsize();
+  for (size_t i = 0; i < m; i++) {
+    for (size_t j = 0; j < n; j++) out << x.num(i, j) << ",";
     out << y[i] << "\n";
   }
 }

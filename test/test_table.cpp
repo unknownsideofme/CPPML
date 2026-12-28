@@ -12,12 +12,17 @@ static void test_dimensions_and_num() {
   CHECK(empty.rowsize() == 0 && empty.colsize() == 0 && empty.size() == 0);
 
   Table t;
-  t.table = {{1.5, std::string("NEAR BAY")}, {-2.0, std::string("INLAND")}};
+  t.cols = {std::vector<double>{1.5, -2.0},
+            std::vector<std::string>{"NEAR BAY", "INLAND"}};
   CHECK(!t.isEmpty());
   CHECK(t.rowsize() == 2 && t.colsize() == 2 && t.size() == 4);
+  CHECK(t.is_numeric(0) && !t.is_numeric(1));
   CHECK(t.num(0, 0) == 1.5 && t.num(1, 0) == -2.0);
+  CHECK(t.str_col(1)[0] == "NEAR BAY" && t.str_col(1)[1] == "INLAND");
   CHECK(throws<std::runtime_error>([&] { (void)t.num(0, 1); }, "r=0, c=1"));
   CHECK(throws<std::runtime_error>([&] { (void)t.num(1, 1); }, "r=1, c=1"));
+  CHECK(throws<std::runtime_error>([&] { (void)t.num_col(1); }, "c=1"));
+  CHECK(throws<std::out_of_range>([&] { (void)t.num_col(2); }));
   std::cout << "[PASS] test_dimensions_and_num\n";
 }
 
@@ -41,15 +46,15 @@ static void test_range_stats() {
   CHECK(throws<std::out_of_range>([&] { (void)t->rowmin(0, 0, 5); }));
   CHECK(throws<std::out_of_range>([&] { (void)t->rowmean(0, 3, 2); }));
 
-  Table mixed;
-  mixed.table = {{1.0}, {std::string("x")}};
-  CHECK(throws<std::runtime_error>([&] { (void)mixed.colmax(0, 0, 1); }, "r=1, c=0"));
+  Table str_tbl;
+  str_tbl.cols = {std::vector<std::string>{"a", "b"}};
+  CHECK(throws<std::runtime_error>([&] { (void)str_tbl.colmax(0, 0, 1); }, "c=0"));
   std::cout << "[PASS] test_range_stats\n";
 }
 
 static void test_split_and_scaling() {
   Table t;
-  t.table = {{10.0, 100.0}, {30.0, 200.0}};
+  t.cols = {std::vector<double>{10.0, 30.0}, std::vector<double>{100.0, 200.0}};
   auto y = t.split(1);
   CHECK(y.size() == 2 && y[0] == 100.0 && y[1] == 200.0);
   CHECK(t.colsize() == 1 && t.num(0, 0) == 10.0 && t.num(1, 0) == 30.0);
@@ -58,42 +63,45 @@ static void test_split_and_scaling() {
 
   // z-score scale + apply_scale on test without leakage.
   Table tr, te;
-  tr.table = {{0.0, std::string("A")}, {2.0, std::string("B")}}; // col 0: mean=1, sd=1
-  te.table = {{4.0, std::string("C")}};
+  tr.cols = {std::vector<double>{0.0, 2.0}, std::vector<std::string>{"A", "B"}};
+  te.cols = {std::vector<double>{4.0}, std::vector<std::string>{"C"}};
   auto stats = tr.scale();
   CHECK(approx(stats[0].first, 1.0) && approx(stats[0].second, 1.0));
   CHECK(approx(tr.num(0, 0), -1.0) && approx(tr.num(1, 0), 1.0));
-  CHECK(std::get<std::string>(tr.table[0][1]) == "A");
+  CHECK(tr.str_col(1)[0] == "A");
 
   te.apply_scale(stats);
   CHECK(approx(te.num(0, 0), 3.0));
-  CHECK(std::get<std::string>(te.table[0][1]) == "C");
+  CHECK(te.str_col(1)[0] == "C");
   CHECK(throws<std::invalid_argument>([&] { te.apply_scale({}); }));
 
   // Constant column scales to 0 (no NaN).
   Table flat;
-  flat.table = {{5.0}, {5.0}};
+  flat.cols = {std::vector<double>{5.0, 5.0}};
   auto fstats = flat.scale();
   CHECK(approx(fstats[0].first, 5.0) && fstats[0].second == 0.0);
   CHECK(flat.num(0, 0) == 0.0 && flat.num(1, 0) == 0.0);
 
   Table apply_flat;
-  apply_flat.table = {{9.0}};
+  apply_flat.cols = {std::vector<double>{9.0}};
   apply_flat.apply_scale(fstats);
   CHECK(apply_flat.num(0, 0) == 0.0);
 
   // min_max_scale skips string columns and handles constant columns.
   Table mm;
-  mm.table = {{10.0, 5.0, std::string("x")}, {30.0, 5.0, std::string("y")}};
+  mm.cols = {std::vector<double>{10.0, 30.0},
+             std::vector<double>{5.0, 5.0},
+             std::vector<std::string>{"x", "y"}};
   mm.min_max_scale();
   CHECK(mm.num(0, 0) == 0.0 && mm.num(1, 0) == 1.0);
   CHECK(mm.num(0, 1) == 0.0 && mm.num(1, 1) == 0.0);
-  CHECK(std::get<std::string>(mm.table[1][2]) == "y");
+  CHECK(mm.str_col(2)[1] == "y");
 
-  // Mixed-type column (row 0 numeric, row 1 string) throws with context.
-  Table bad;
-  bad.table = {{1.0}, {std::string("N/A")}};
-  CHECK(throws<std::runtime_error>([&] { bad.scale(); }, "r=1, c=0"));
+  // Flatten helpers (row-major and col-major).
+  Table f;
+  f.cols = {std::vector<double>{1.0, 3.0}, std::vector<double>{2.0, 4.0}};
+  CHECK((f.flatten() == std::vector<double>{1.0, 2.0, 3.0, 4.0}));
+  CHECK((f.flatten_col_major() == std::vector<double>{1.0, 3.0, 2.0, 4.0}));
 
   // Empty table scaling is a safe no-op.
   Table empty;
@@ -103,26 +111,46 @@ static void test_split_and_scaling() {
   std::cout << "[PASS] test_split_and_scaling\n";
 }
 
+static std::vector<std::vector<double>> rows_of(const Table &t) {
+  std::vector<std::vector<double>> out(t.rowsize(), std::vector<double>(t.colsize()));
+  for (size_t i = 0; i < t.rowsize(); i++)
+    for (size_t j = 0; j < t.colsize(); j++)
+      out[i][j] = t.num(i, j);
+  return out;
+}
+
 static void test_train_split() {
   std::unique_ptr<Table> orig(CSVReader::read_csv("demo.csv"));
   std::unique_ptr<Table> orig2(CSVReader::read_csv("demo.csv"));
-  auto expected = orig->table;
+  auto expected = rows_of(*orig);
   std::sort(expected.begin(), expected.end());
 
   Table a_tr, a_te, b_tr, b_te;
   orig->test_train_split(&a_tr, &a_te, 0.2);
   orig2->test_train_split(&b_tr, &b_te, 0.2);
   CHECK(a_tr.rowsize() == 80 && a_te.rowsize() == 20 && orig->isEmpty());
-  CHECK(a_tr.table == b_tr.table && a_te.table == b_te.table); // reproducible seed 255
+  CHECK(a_tr.cols == b_tr.cols && a_te.cols == b_te.cols); // reproducible seed 255
 
-  auto combined = a_tr.table;
-  combined.insert(combined.end(), a_te.table.begin(), a_te.table.end());
+  auto combined = rows_of(a_tr);
+  auto te_rows = rows_of(a_te);
+  combined.insert(combined.end(), te_rows.begin(), te_rows.end());
   std::sort(combined.begin(), combined.end());
   CHECK(combined == expected);
 
+  // Mixed-type string column stays aligned with numeric column during split.
+  Table mt, mtr, mte;
+  mt.cols = {std::vector<double>{1.0, 2.0, 3.0, 4.0},
+             std::vector<std::string>{"s1", "s2", "s3", "s4"}};
+  mt.test_train_split(&mtr, &mte, 0.5);
+  CHECK(mtr.rowsize() == 2 && mte.rowsize() == 2);
+  for (size_t i = 0; i < mtr.rowsize(); i++)
+    CHECK(mtr.str_col(1)[i] == "s" + std::to_string(static_cast<int>(mtr.num(i, 0))));
+  for (size_t i = 0; i < mte.rowsize(); i++)
+    CHECK(mte.str_col(1)[i] == "s" + std::to_string(static_cast<int>(mte.num(i, 0))));
+
   // train == this aliasing is safe.
   Table t, te;
-  t.table = {{1.0}, {2.0}, {3.0}, {4.0}};
+  t.cols = {std::vector<double>{1.0, 2.0, 3.0, 4.0}};
   t.test_train_split(&t, &te, 0.5);
   CHECK(t.rowsize() == 2 && te.rowsize() == 2);
 
@@ -135,13 +163,11 @@ static void test_train_split() {
   tr.test_train_split(&tr, &te2, 1.0);
   CHECK(tr.isEmpty() && te2.rowsize() == 2);
 
-  // rand_int bounds.
   for (int i = 0; i < 50; i++) {
     size_t r = tr.rand_int(3, 7);
     CHECK(r >= 3 && r <= 7);
   }
 
-  // Negative cases.
   CHECK(throws<std::invalid_argument>([&] { t.test_train_split(nullptr, &te, 0.2); }));
   CHECK(throws<std::invalid_argument>([&] { t.test_train_split(&tr, nullptr, 0.2); }));
   CHECK(throws<std::invalid_argument>([&] { t.test_train_split(&tr, &t, 0.2); }));
@@ -161,7 +187,8 @@ static void test_head_tail() {
   CHECK(tl.find("779,5,0,8.8,") != std::string::npos);
 
   Table mixed;
-  mixed.table = {{1.0, std::string("NEAR BAY")}, {2.0, std::string("INLAND")}};
+  mixed.cols = {std::vector<double>{1.0, 2.0},
+                std::vector<std::string>{"NEAR BAY", "INLAND"}};
   CHECK(capture_stdout([&] { mixed.head(); }) == "1,NEAR BAY\n2,INLAND\n");
   CHECK(capture_stdout([&] { mixed.tail(1); }) == "2,INLAND\n");
   CHECK(capture_stdout([&] { mixed.head(0); }).empty());

@@ -43,18 +43,18 @@ static void test_housing_csv() {
 
   std::unique_ptr<Table> mixed(CSVReader::read_csv("housing.csv"));
   CHECK(mixed->rowsize() == 20433 && mixed->colsize() == 10);
-  CHECK(std::get<std::string>(mixed->table[0][9]) == "NEAR BAY");
+  CHECK(std::get<std::vector<std::string>>(mixed->cols[9])[0] == "NEAR BAY");
   std::cout << "[PASS] test_housing_csv\n";
 }
 
 static void test_edge_cases() {
-  // CRLF line endings, blank lines, trailing space/tab, skipped blank cell, string cell, no trailing newline.
-  TempCsv edge("edge.csv", "a,b,drop\r\n1 ,2\t,x\r\n\r\n3,,y\r\n4,tag,z\r\n-2.5,1.5e3,w");
+  // CRLF line endings, blank lines, trailing space/tab, skipped blank cell, string column, no trailing newline.
+  TempCsv edge("edge.csv", "a,b,label,drop\r\n1 ,2\t,ok,x\r\n\r\n3,,skip,y\r\n4,5,tag,z\r\n-2.5,1.5e3,end,w");
   std::unique_ptr<Table> t(CSVReader::read_csv(edge.str(), {"drop"}));
-  CHECK(t->rowsize() == 3 && t->colsize() == 2);
-  CHECK(t->num(0, 0) == 1.0 && t->num(0, 1) == 2.0);
-  CHECK(t->num(1, 0) == 4.0 && std::get<std::string>(t->table[1][1]) == "tag");
-  CHECK(t->num(2, 0) == -2.5 && t->num(2, 1) == 1500.0);
+  CHECK(t->rowsize() == 3 && t->colsize() == 3);
+  CHECK(t->num(0, 0) == 1.0 && t->num(0, 1) == 2.0 && t->str_col(2)[0] == "ok");
+  CHECK(t->num(1, 0) == 4.0 && t->num(1, 1) == 5.0 && t->str_col(2)[1] == "tag");
+  CHECK(t->num(2, 0) == -2.5 && t->num(2, 1) == 1500.0 && t->str_col(2)[2] == "end");
 
   // Blank line when column 0 is dropped must still be skipped (not fail column-count check).
   TempCsv drop0("drop0_blank.csv", "drop,a\r\nx,1\r\n\r\ny,2\r\n");
@@ -104,8 +104,8 @@ static void test_negative_cases() {
   // Numeric prefix with trailing garbage must stay a string, NOT parse as 12.0.
   TempCsv junk("junk.csv", "a,b\n12abc,3.4.5\n");
   std::unique_ptr<Table> tj(CSVReader::read_csv(junk.str()));
-  CHECK(std::get<std::string>(tj->table[0][0]) == "12abc");
-  CHECK(std::get<std::string>(tj->table[0][1]) == "3.4.5");
+  CHECK(tj->str_col(0)[0] == "12abc");
+  CHECK(tj->str_col(1)[0] == "3.4.5");
   CHECK(throws<std::runtime_error>([&] { (void)tj->num(0, 0); }, "r=0, c=0"));
   CHECK(throws<std::runtime_error>([&] { (void)tj->num(0, 1); }, "r=0, c=1"));
 
@@ -117,7 +117,7 @@ static void test_negative_cases() {
   // Dropping every column produces rows of width 0 (no crash).
   TempCsv all_drop("all_drop.csv", "a,b\n1,2\n3,4\n");
   std::unique_ptr<Table> tad(CSVReader::read_csv(all_drop.str(), {"a", "b"}));
-  CHECK(tad->rowsize() == 2 && tad->colsize() == 0);
+  CHECK(tad->colsize() == 0 && tad->isEmpty());
 
   std::cout << "[PASS] test_negative_cases\n";
 }

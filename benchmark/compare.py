@@ -35,13 +35,8 @@ def rmse(pred, true):
     return float(np.sqrt(np.mean((pred - true) ** 2)))
 
 def lapack_flags():
-    import shutil
-    brew = shutil.which("brew")
-    if brew:
-        p = subprocess.run([brew, "--prefix", "lapack"], capture_output=True, text=True)
-        if p.returncode == 0 and p.stdout.strip():
-            d = p.stdout.strip()
-            return [f"-I{d}/include", f"-L{d}/lib", "-llapacke", "-llapack", "-lblas"]
+    if sys.platform == "darwin":
+        return ["-DACCELERATE_NEW_LAPACK", "-framework", "Accelerate"]
     return ["-llapacke", "-llapack", "-lblas"]
 
 def run_cpp(dump_dir):
