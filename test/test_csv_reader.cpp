@@ -53,9 +53,13 @@ static void test_bank_csv() {
   CHECK(t->is_numeric(0) && t->num(0, 0) == 56.0);
   CHECK(!t->is_numeric(1) && t->str_col(1)[0] == "housemaid");
   CHECK(!t->is_numeric(20) && t->str_col(20)[0] == "no");
+  CHECK(t->col_name.size() == 21 && t->col_name.at("age") == 0 &&
+        t->col_name.at("job") == 1 && t->col_name.at("y") == 20);
 
   std::unique_ptr<Table> dropped(CSVReader::read_csv("datasets/bank.csv", {"job", "y"}, ';'));
   CHECK(dropped->rowsize() == 41188 && dropped->colsize() == 19);
+  CHECK(dropped->col_name.size() == 19 && dropped->col_name.count("job") == 0 &&
+        dropped->col_name.count("y") == 0 && dropped->col_name.at("marital") == 1);
   std::cout << "[PASS] test_bank_csv\n";
 }
 
@@ -84,7 +88,8 @@ static void test_edge_cases() {
   CHECK(std::unique_ptr<Table>(CSVReader::read_csv(empty.str()))->isEmpty());
 
   TempCsv header_only("header.csv", "a,b\n");
-  CHECK(std::unique_ptr<Table>(CSVReader::read_csv(header_only.str()))->isEmpty());
+  std::unique_ptr<Table> tho(CSVReader::read_csv(header_only.str()));
+  CHECK(tho->isEmpty() && tho->col_name.empty());
 
   TempCsv only_blanks("blanks.csv", "a,b\n\n\r\n1,\n,2\n1,   \n\t,2\n");
   CHECK(std::unique_ptr<Table>(CSVReader::read_csv(only_blanks.str()))->isEmpty());
@@ -107,6 +112,27 @@ static void test_edge_cases() {
   CHECK(ts->rowsize() == 2 && ts->colsize() == 2);
   CHECK(ts->is_numeric(0) && ts->num(0, 0) == 1.5 && ts->num(1, 0) == 3.0);
   CHECK(!ts->is_numeric(1) && ts->str_col(1)[0] == "ok" && ts->str_col(1)[1] == "end");
+
+  // Signed numbers (+42, -42, quoted) parse as doubles; lone/repeated signs stay strings.
+  TempCsv signed_csv("signed.csv", "p,m,qp,qm,lp,lm,dbl\n+42,-42,\"+7\",\"-7\",+,-,++1\n");
+  std::unique_ptr<Table> tsgn(CSVReader::read_csv(signed_csv.str()));
+  CHECK(tsgn->num(0, 0) == 42.0 && tsgn->num(0, 1) == -42.0);
+  CHECK(tsgn->num(0, 2) == 7.0 && tsgn->num(0, 3) == -7.0);
+  CHECK(!tsgn->is_numeric(4) && tsgn->str_col(4)[0] == "+");
+  CHECK(!tsgn->is_numeric(5) && tsgn->str_col(5)[0] == "-");
+  CHECK(!tsgn->is_numeric(6) && tsgn->str_col(6)[0] == "++1");
+
+  // Literal nan/inf parse as IEEE 754 doubles via std::strtod.
+  TempCsv nan_inf("nan_inf.csv", "a\nnan\ninf\n-inf\n");
+  std::unique_ptr<Table> tinf(CSVReader::read_csv(nan_inf.str()));
+  CHECK(tinf->is_numeric(0) && std::isnan(tinf->num(0, 0)));
+  CHECK(std::isinf(tinf->num(1, 0)) && tinf->num(1, 0) > 0);
+  CHECK(std::isinf(tinf->num(2, 0)) && tinf->num(2, 0) < 0);
+
+  // Duplicate header names: last column index wins in col_name.
+  TempCsv dupes("dupes.csv", "a,a\n1,2\n3,4\n");
+  std::unique_ptr<Table> tdupe(CSVReader::read_csv(dupes.str()));
+  CHECK(tdupe->colsize() == 2 && tdupe->col_name.size() == 1 && tdupe->col_name.at("a") == 1);
 
   std::cout << "[PASS] test_edge_cases\n";
 }

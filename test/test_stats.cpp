@@ -18,6 +18,10 @@ static void test_summary_stats() {
   CHECK(approx(Stats<double>::mean(single), 42.0));
   CHECK(approx(Stats<double>::variance(single), 0.0));
   CHECK(approx(Stats<double>::std_deviation(single), 0.0));
+  std::vector<double> empty;
+  CHECK(throws<std::invalid_argument>([&] { (void)Stats<double>::mean(empty); }));
+  CHECK(throws<std::invalid_argument>([&] { (void)Stats<double>::variance(empty); }));
+  CHECK(throws<std::invalid_argument>([&] { (void)Stats<double>::std_deviation(empty); }));
   std::cout << "[PASS] test_summary_stats\n";
 }
 
@@ -81,6 +85,8 @@ static void test_rmse() {
   CHECK(approx(Stats<double>::rmse({1.0, 2.0}, {1.0, 6.0}), std::sqrt(8.0)));
   CHECK(approx(Stats<double>::rmse({3.0, 4.0}, {3.0, 4.0}), 0.0));
   CHECK(throws<std::invalid_argument>([&] { (void)Stats<double>::rmse({}, {}); }));
+  CHECK(throws<std::invalid_argument>([&] { (void)Stats<double>::rmse({}, {1.0}); }));
+  CHECK(throws<std::invalid_argument>([&] { (void)Stats<double>::rmse({1.0}, {}); }));
   CHECK(throws<std::invalid_argument>([&] { (void)Stats<double>::rmse({1.0}, {1.0, 2.0}); }));
   std::cout << "[PASS] test_rmse\n";
 }

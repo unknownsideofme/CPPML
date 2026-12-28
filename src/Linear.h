@@ -26,6 +26,7 @@ private:
 
 public:
   Linear(Table *x, const std::vector<double> &y) {
+    if (!x) throw std::invalid_argument("null table pointer");
     if (x->rowsize() != y.size()) throw std::invalid_argument("row/label mismatch");
     this->n = x->colsize();
     w = std::vector<double>(n + 1, 0.0);
@@ -34,6 +35,7 @@ public:
 
   // Column-major SIMD-friendly prediction: outer loop over features, inner over rows.
   std::vector<double> predict(Table *x) {
+    if (!x) throw std::invalid_argument("null table pointer");
     if (x->colsize() != n) throw std::invalid_argument("feature count mismatch");
     size_t m = x->rowsize();
     std::vector<double> res(m, w[0]);
@@ -59,7 +61,7 @@ public:
   std::vector<double> gradient(Table *x, const std::vector<double> &h,
                                const std::vector<double> &y) {
     size_t m = h.size();
-    if (m == 0 || m != y.size() || x->rowsize() != m || x->colsize() != n)
+    if (!x || m == 0 || m != y.size() || x->rowsize() != m || x->colsize() != n)
       throw std::invalid_argument("invalid dimensions");
     std::vector<double> grad(n + 1, 0.0);
     std::vector<double> err(m);
@@ -79,6 +81,8 @@ public:
   }
 
   void optimise(Table *x, const std::vector<double> &y, int epochs) {
+    if (!x) throw std::invalid_argument("null table pointer");
+    if (epochs < 0) throw std::invalid_argument("epochs must be >= 0");
     size_t m = x->rowsize();
     if (m == 0 || m != y.size() || x->colsize() != n)
       throw std::invalid_argument("invalid dimensions");
@@ -131,6 +135,7 @@ public:
 
   // Closed-form OLS via column-major QR (zero row->col transpose overhead).
   void train(Table *x, const std::vector<double> &y) {
+    if (!x) throw std::invalid_argument("null table pointer");
     size_t rows = x->rowsize();
     if (rows == 0 || rows != y.size() || x->colsize() != n)
       throw std::invalid_argument("invalid dimensions");

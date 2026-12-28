@@ -9,6 +9,7 @@ template <typename T>
 class Stats{
     public: 
     static T mean ( std::vector<T> &vec){
+        if (vec.empty()) throw std::invalid_argument("empty vector");
         T sum = 0 ; 
         for(auto &it: vec) sum+= it ; 
         T mean = sum / T(vec.size()) ; 

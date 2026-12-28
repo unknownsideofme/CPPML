@@ -27,16 +27,23 @@ static void test_predict_cost_and_gradient() {
   Table wrong_cols;
   wrong_cols.cols = {std::vector<double>{1.0, 2.0, 3.0}};
   std::vector<double> bad_y{1.0, 2.0};
+  CHECK(throws<std::invalid_argument>([&] { Linear bad(nullptr, y); }));
   CHECK(throws<std::invalid_argument>([&] { Linear bad(&x, bad_y); }));
+  CHECK(throws<std::invalid_argument>([&] { (void)m.predict(nullptr); }));
   CHECK(throws<std::invalid_argument>([&] { (void)m.predict(&wrong_cols); }));
   CHECK(throws<std::invalid_argument>([&] { (void)m.cost({}, {}); }));
   CHECK(throws<std::invalid_argument>([&] { (void)m.cost(h0, bad_y); }));
+  CHECK(throws<std::invalid_argument>([&] { (void)m.gradient(nullptr, h0, y); }));
   CHECK(throws<std::invalid_argument>([&] { (void)m.gradient(&wrong_cols, h0, y); }));
   CHECK(throws<std::invalid_argument>([&] { (void)m.gradient(&x, h0, bad_y); }));
 
   Table non_num;
   non_num.cols = {std::vector<std::string>{"oops"}, std::vector<double>{1.0}};
   CHECK(throws<std::runtime_error>([&] { (void)m.predict(&non_num); }, "c=0"));
+  CHECK(throws<std::runtime_error>([&] { m.optimise(&non_num, {1.0}, 1); }, "c=0"));
+  CHECK(throws<std::invalid_argument>([&] { m.optimise(nullptr, y, 1); }));
+  CHECK(throws<std::invalid_argument>([&] { m.optimise(&x, y, -1); }));
+  CHECK(throws<std::invalid_argument>([&] { m.train(nullptr, y); }));
   std::cout << "[PASS] test_predict_cost_and_gradient\n";
 }
 

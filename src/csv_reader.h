@@ -112,6 +112,7 @@ public:
         (line_end > cur && *(line_end - 1) == '\r') ? line_end - 1 : line_end;
 
     std::vector<bool> skip;
+    std::vector<std::string> kept_names;
     size_t keep_cols = 0;
     if (cur < content_end) {
       for (const char *p = cur;;) {
@@ -125,7 +126,10 @@ public:
         bool drop =
             std::find(drop_cols.begin(), drop_cols.end(), name) != drop_cols.end();
         skip.push_back(drop);
-        if (!drop) keep_cols++;
+        if (!drop) {
+          kept_names.push_back(std::move(name));
+          keep_cols++;
+        }
         if (!comma) break;
         p = comma + 1;
       }
@@ -227,6 +231,7 @@ public:
     if (has_rows && row_count > 0) {
       data->cols.reserve(keep_cols);
       for (size_t j = 0; j < keep_cols; j++) {
+        data->col_name[kept_names[j]] = j;
         if (is_str[j]) {
           data->cols.emplace_back(std::move(scols[j]));
         } else {

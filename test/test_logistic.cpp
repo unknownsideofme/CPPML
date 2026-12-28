@@ -55,12 +55,18 @@ static void test_cost_gradient_and_validation() {
   CHECK(throws<std::invalid_argument>([&] { Logistic bad(&x, y, -1.0); }));
   Table wrong_cols;
   wrong_cols.cols = {std::vector<double>{1.0, 2.0, 3.0}};
+  CHECK(throws<std::invalid_argument>([&] { (void)m.predict_proba(nullptr); }));
+  CHECK(throws<std::invalid_argument>([&] { (void)m.predict(nullptr, 0.5); }));
   CHECK(throws<std::invalid_argument>([&] { (void)m.predict_proba(&wrong_cols); }));
   CHECK(throws<std::invalid_argument>([&] { (void)m.cost({}, {}); }));
   CHECK(throws<std::invalid_argument>([&] { (void)m.cost(p0, {0.0}); }));
   CHECK(throws<std::invalid_argument>([&] { (void)m.cost({0.5}, {2.0}); }, "i=0"));
   CHECK(throws<std::invalid_argument>(
       [&] { (void)m.cost({std::numeric_limits<double>::quiet_NaN()}, {0.0}); }));
+  CHECK(throws<std::invalid_argument>(
+      [&] { (void)m.cost({std::numeric_limits<double>::infinity()}, {0.0}); }));
+  CHECK(throws<std::invalid_argument>(
+      [&] { (void)m.cost({-std::numeric_limits<double>::infinity()}, {0.0}); }));
   CHECK(throws<std::invalid_argument>([&] { (void)m.gradient(&wrong_cols, p0, y); }));
   CHECK(throws<std::invalid_argument>([&] { m.train(&x, y, -1); }));
   CHECK(throws<std::invalid_argument>([&] { m.train(&x, y, 10, -1e-4); }));

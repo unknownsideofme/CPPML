@@ -20,6 +20,7 @@ class Table {
 public:
   // Column-major storage: cols[col][row]. Numeric columns store plain contiguous doubles.
   std::vector<Column> cols;
+  std::map<std::string, size_t> col_name ; 
 
   bool isEmpty() const { return rowsize() == 0; }
   size_t colsize() const { return cols.size(); }
@@ -29,6 +30,8 @@ public:
   size_t size() const { return rowsize() * colsize(); }
 
   bool is_numeric(size_t c) const {
+    if (c >= cols.size())
+      throw std::out_of_range("column out of bounds: c=" + std::to_string(c));
     return std::holds_alternative<std::vector<double>>(cols[c]);
   }
 
@@ -54,7 +57,11 @@ public:
   double num(size_t r, size_t c) const {
     if (c >= cols.size())
       throw std::out_of_range("column out of bounds: c=" + std::to_string(c));
-    if (auto *v = std::get_if<std::vector<double>>(&cols[c])) return (*v)[r];
+    if (auto *v = std::get_if<std::vector<double>>(&cols[c])) {
+      if (r >= v->size())
+        throw std::out_of_range("row out of bounds: r=" + std::to_string(r));
+      return (*v)[r];
+    }
     throw std::runtime_error("non-numeric cell at r=" + std::to_string(r) +
                              ", c=" + std::to_string(c));
   }
@@ -166,6 +173,8 @@ public:
 
   // shortcut: fixed seed 255 for reproducible splits; pass a seed or use std::mt19937 if needed.
   size_t rand_int(size_t lower, size_t upper) const {
+    if (lower > upper)
+      throw std::invalid_argument("lower must be <= upper");
     return std::rand() % (upper - lower + 1) + lower;
   }
 
@@ -242,21 +251,16 @@ public:
     }
     return ans;
   }
-  // Replaces each column in target_cols with K binary (0.0/1.0) one-hot columns (works for double or std::string).
+  // Replaces each target column with K binary (0.0/1.0) one-hot columns (works for double or std::string).
   // Uses std::visit + unordered_map (one lookup per row) for O(m) average time per column.
-  void one_hot_encode(std::vector<size_t> target_cols) {
-    if (target_cols.empty()) return;
-    std::sort(target_cols.begin(), target_cols.end(), std::greater<size_t>());
-    target_cols.erase(std::unique(target_cols.begin(), target_cols.end()),
-                      target_cols.end());
-    for (size_t c : target_cols) {
-      if (c >= cols.size())
-        throw std::out_of_range("column out of bounds: c=" + std::to_string(c));
-    }
+  void one_hot_encode(const std::vector<size_t> &target_idxs = {},
+                      const std::vector<std::string> &target_names = {}) {
+    if (target_idxs.empty() && target_names.empty()) return;
+    auto idxs = resolve_cols(target_idxs, target_names, true);
     size_t m = rowsize();
     if (m == 0) return;
 
-    for (size_t c : target_cols) {
+    for (size_t c : idxs) {
       std::vector<Column> enc_cols;
       std::visit(
           [&](const auto &src) {
@@ -274,23 +278,33 @@ public:
             for (auto &ec : enc) enc_cols.emplace_back(std::move(ec));
           },
           cols[c]);
+      size_t k = enc_cols.size();
       auto pos = cols.erase(cols.begin() + static_cast<ptrdiff_t>(c));
       cols.insert(pos, std::make_move_iterator(enc_cols.begin()),
                   std::make_move_iterator(enc_cols.end()));
+      if (!col_name.empty()) {
+        for (auto it = col_name.begin(); it != col_name.end();) {
+          if (it->second == c) {
+            it = col_name.erase(it);
+          } else {
+            if (it->second > c) it->second += (k - 1);
+            ++it;
+          }
+        }
+      }
     }
   }
 
   // Replaces each column in place with a single numeric column of integer IDs (0, 1, 2, ...).
   // Note: imposes an arbitrary ordering; prefer one_hot_encode() for linear regression.
-  void label_encode(const std::vector<size_t> &target_cols) {
-    for (size_t c : target_cols) {
-      if (c >= cols.size())
-        throw std::out_of_range("column out of bounds: c=" + std::to_string(c));
-    }
+  void label_encode(const std::vector<size_t> &target_idxs = {},
+                    const std::vector<std::string> &target_names = {}) {
+    if (target_idxs.empty() && target_names.empty()) return;
+    auto idxs = resolve_cols(target_idxs, target_names, false);
     size_t m = rowsize();
     if (m == 0) return;
 
-    for (size_t c : target_cols) {
+    for (size_t c : idxs) {
       std::vector<double> encoded(m);
       std::visit(
           [&](const auto &src) {
@@ -306,17 +320,24 @@ public:
     }
   }
 
-  void drop_cols(std::vector<size_t> target_cols) {
-    if (target_cols.empty()) return;
-    std::sort(target_cols.begin(), target_cols.end(), std::greater<size_t>());
-    target_cols.erase(std::unique(target_cols.begin(), target_cols.end()),
-                      target_cols.end());
-    for (size_t c : target_cols) {
-      if (c >= cols.size())
-        throw std::out_of_range("column out of bounds: c=" + std::to_string(c));
-    }
-    for (size_t c : target_cols)
+  void drop_cols(const std::vector<size_t> &target_idxs = {},
+                 const std::vector<std::string> &target_names = {}) {
+    if (target_idxs.empty() && target_names.empty()) return;
+    auto idxs = resolve_cols(target_idxs, target_names, true);
+    for (size_t c : idxs)
       cols.erase(cols.begin() + static_cast<ptrdiff_t>(c));
+    if (!col_name.empty()) {
+      std::map<std::string, size_t> updated;
+      for (const auto &[name, idx] : col_name) {
+        if (std::binary_search(idxs.begin(), idxs.end(), idx, std::greater<size_t>()))
+          continue;
+        size_t shift = 0;
+        for (size_t d : idxs)
+          if (d < idx) shift++;
+        updated[name] = idx - shift;
+      }
+      col_name = std::move(updated);
+    }
   }
 
   void drop_rows(const std::vector<size_t> &target_rows) {
@@ -345,8 +366,44 @@ public:
   }
 
 private:
+  std::vector<size_t> resolve_cols(const std::vector<size_t> &target_idxs,
+                                   const std::vector<std::string> &target_names,
+                                   bool sort_desc_dedup) const {
+    std::vector<size_t> out;
+    out.reserve(target_idxs.size() + target_names.size());
+    for (size_t c : target_idxs) {
+      if (c >= cols.size())
+        throw std::out_of_range("column out of bounds: c=" + std::to_string(c));
+      out.push_back(c);
+    }
+    for (const auto &name : target_names) {
+      auto it = col_name.find(name);
+      if (it == col_name.end())
+        throw std::out_of_range("unknown column: " + name);
+      if (it->second >= cols.size())
+        throw std::out_of_range("column out of bounds: c=" + std::to_string(it->second));
+      out.push_back(it->second);
+    }
+    if (sort_desc_dedup) {
+      std::sort(out.begin(), out.end(), std::greater<size_t>());
+      out.erase(std::unique(out.begin(), out.end()), out.end());
+    }
+    return out;
+  }
+
   void print_rows(size_t start, size_t end) const {
     size_t n = colsize();
+    if (!col_name.empty() && start < end) {
+      std::vector<std::string> names(n);
+      for (const auto &[name, idx] : col_name) {
+        if (idx < n) names[idx] = name;
+      }
+      for (size_t j = 0; j < n; j++) {
+        if (j) std::cout << ",";
+        std::cout << names[j];
+      }
+      std::cout << "\n";
+    }
     for (size_t i = start; i < end; i++) {
       for (size_t j = 0; j < n; j++) {
         if (j) std::cout << ",";

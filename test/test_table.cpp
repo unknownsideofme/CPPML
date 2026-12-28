@@ -26,6 +26,8 @@ static void test_dimensions_and_num() {
   CHECK(throws<std::runtime_error>([&] { (void)t.num(0, 1); }, "r=0, c=1"));
   CHECK(throws<std::runtime_error>([&] { (void)t.num(1, 1); }, "r=1, c=1"));
   CHECK(throws<std::out_of_range>([&] { (void)t.num(0, 2); }));
+  CHECK(throws<std::out_of_range>([&] { (void)t.num(2, 0); }));
+  CHECK(throws<std::out_of_range>([&] { (void)t.is_numeric(2); }));
   CHECK(throws<std::runtime_error>([&] { (void)t.num_col(1); }, "c=1"));
   CHECK(throws<std::out_of_range>([&] { (void)t.num_col(2); }));
   CHECK(throws<std::runtime_error>([&] { (void)t.str_col(0); }, "c=0"));
@@ -104,11 +106,15 @@ static void test_split_and_scaling() {
   CHECK(mm.num(0, 1) == 0.0 && mm.num(1, 1) == 0.0);
   CHECK(mm.str_col(2)[1] == "y");
 
-  // Flatten helpers (row-major and col-major).
+  // Flatten helpers (row-major and col-major), including non-numeric throw.
   Table f;
   f.cols = {std::vector<double>{1.0, 3.0}, std::vector<double>{2.0, 4.0}};
   CHECK((f.flatten() == std::vector<double>{1.0, 2.0, 3.0, 4.0}));
   CHECK((f.flatten_col_major() == std::vector<double>{1.0, 3.0, 2.0, 4.0}));
+  Table f_str;
+  f_str.cols = {std::vector<std::string>{"a", "b"}};
+  CHECK(throws<std::runtime_error>([&] { (void)f_str.flatten(); }));
+  CHECK(throws<std::runtime_error>([&] { (void)f_str.flatten_col_major(); }));
 
   // Empty table scaling is a safe no-op.
   Table empty;
@@ -181,6 +187,7 @@ static void test_train_split() {
   CHECK(throws<std::invalid_argument>([&] { t.test_train_split(&tr, &tr, 0.2); }));
   CHECK(throws<std::invalid_argument>([&] { t.test_train_split(&tr, &te, -0.01); }));
   CHECK(throws<std::invalid_argument>([&] { t.test_train_split(&tr, &te, 1.01); }));
+  CHECK(throws<std::invalid_argument>([&] { (void)tr.rand_int(7, 3); }));
   std::cout << "[PASS] test_train_split\n";
 }
 
@@ -188,9 +195,11 @@ static void test_head_tail() {
   std::unique_ptr<Table> t(CSVReader::read_csv("datasets/demo.csv"));
   auto h = capture_stdout([&] { t->head(); });
   auto tl = capture_stdout([&] { t->tail(); });
-  CHECK(std::count(h.begin(), h.end(), '\n') == 25);
-  CHECK(std::count(tl.begin(), tl.end(), '\n') == 25);
-  CHECK(h.rfind("678,5,11,16.61,", 0) == 0);
+  const std::string hdr = "area_sqft,bedrooms,age_years,distance_to_city_km,price\n";
+  CHECK(std::count(h.begin(), h.end(), '\n') == 26);
+  CHECK(std::count(tl.begin(), tl.end(), '\n') == 26);
+  CHECK(h.rfind(hdr + "678,5,11,16.61,", 0) == 0);
+  CHECK(tl.rfind(hdr, 0) == 0);
   CHECK(tl.find("779,5,0,8.8,") != std::string::npos);
 
   Table mixed;
@@ -198,6 +207,11 @@ static void test_head_tail() {
                 std::vector<std::string>{"NEAR BAY", "INLAND"}};
   CHECK(capture_stdout([&] { mixed.head(); }) == "1,NEAR BAY\n2,INLAND\n");
   CHECK(capture_stdout([&] { mixed.tail(1); }) == "2,INLAND\n");
+  mixed.col_name = {{"id", 0}, {"loc", 1}};
+  CHECK(capture_stdout([&] { mixed.head(1); }) == "id,loc\n1,NEAR BAY\n");
+  CHECK(capture_stdout([&] { mixed.tail(1); }) == "id,loc\n2,INLAND\n");
+  CHECK(capture_stdout([&] { mixed.head(100); }) == "id,loc\n1,NEAR BAY\n2,INLAND\n");
+  CHECK(capture_stdout([&] { mixed.tail(100); }) == "id,loc\n1,NEAR BAY\n2,INLAND\n");
   CHECK(capture_stdout([&] { mixed.head(0); }).empty());
   CHECK(capture_stdout([&] { mixed.tail(0); }).empty());
 
@@ -253,6 +267,18 @@ static void test_one_hot_encode() {
   zrows.one_hot_encode({0});
   CHECK(zrows.colsize() == 1 && zrows.rowsize() == 0);
   CHECK(throws<std::out_of_range>([&] { zrows.one_hot_encode({1}); }));
+
+  // Mixed index + name vectors (including duplicate 0/"a") update col_name indices.
+  Table named;
+  named.cols = {std::vector<double>{1.0, 2.0, 1.0},
+                std::vector<std::string>{"x", "y", "x"},
+                std::vector<double>{10.0, 20.0, 30.0}};
+  named.col_name = {{"a", 0}, {"b", 1}, {"c", 2}};
+  named.one_hot_encode({0}, {"a", "b"});
+  CHECK(named.colsize() == 5);
+  CHECK(named.col_name.count("a") == 0 && named.col_name.count("b") == 0);
+  CHECK(named.col_name.at("c") == 4);
+  CHECK(throws<std::out_of_range>([&] { named.one_hot_encode({}, {"missing"}); }));
   std::cout << "[PASS] test_one_hot_encode\n";
 }
 
@@ -269,6 +295,18 @@ static void test_label_encode() {
   CHECK((t.num_col(0) == std::vector<double>{0.0, 1.0, 0.0, 2.0}));
   CHECK((t.num_col(1) == std::vector<double>{0.0, 1.0, 0.0, 2.0}));
   CHECK((t.num_col(2) == std::vector<double>{5.0, 6.0, 7.0, 8.0}));
+
+  // Mixed index + name vectors.
+  Table named;
+  named.cols = {std::vector<std::string>{"no", "yes", "no"},
+                std::vector<std::string>{"u", "v", "u"}};
+  named.col_name = {{"flag", 0}, {"tag", 1}};
+  named.label_encode({1}, {"flag"});
+  CHECK(named.is_numeric(0) && named.is_numeric(1));
+  CHECK((named.num_col(0) == std::vector<double>{0.0, 1.0, 0.0}));
+  CHECK((named.num_col(1) == std::vector<double>{0.0, 1.0, 0.0}));
+  CHECK(named.col_name.at("flag") == 0 && named.col_name.at("tag") == 1);
+  CHECK(throws<std::out_of_range>([&] { named.label_encode({}, {"missing"}); }));
 
   // OOB throws without mutating earlier valid indices.
   Table guard;
@@ -303,6 +341,16 @@ static void test_drop_cols_and_rows() {
   CHECK((c.str_col(0) == std::vector<std::string>{"alpha", "beta", "gamma", "delta"}));
   c.drop_cols({0});
   CHECK(c.colsize() == 0 && c.rowsize() == 0 && c.isEmpty());
+
+  // Mixed index + name drop (and pre-built vectors) keep remaining col_name indices aligned.
+  Table named = make_sample();
+  named.col_name = {{"num1", 0}, {"word", 1}, {"num2", 2}};
+  std::vector<size_t> drop_idxs{2, 0};
+  std::vector<std::string> drop_names{"num1"};
+  named.drop_cols(drop_idxs, drop_names);
+  CHECK(named.colsize() == 1 && named.col_name.size() == 1 && named.col_name.at("word") == 0);
+  CHECK(throws<std::out_of_range>([&] { named.drop_cols({}, {"nope"}); }));
+  CHECK(named.colsize() == 1);
 
   Table cguard = make_sample();
   CHECK(throws<std::out_of_range>([&] { cguard.drop_cols({0, 3}); }));
